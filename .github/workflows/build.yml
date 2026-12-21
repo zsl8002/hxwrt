@@ -238,7 +238,35 @@ jobs:
         working-directory: immortalwrt
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
+          # Enforce the Rust bootstrap setting at the final point before make.
+          # The feed Makefile is the recipe used by the host-compile target.
+          RUST_MAKEFILE="feeds/packages/lang/rust/Makefile"
+          if [[ -f "$RUST_MAKEFILE" ]]; then
+            python3 - "$RUST_MAKEFILE" <<'PY'
+          import pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          data = path.read_text()
+          data, count = __import__("re").subn(
+              r"--set=llvm\\.download-ci-llvm=true",
+              "--set=llvm.download-ci-llvm=false",
+              data,
+          )
+          if count:
+              path.write_text(data)
+          if "--set=llvm.download-ci-llvm=true" in data:
+              raise SystemExit("Rust CI LLVM download is still enabled")
+          if "--set=llvm.download-ci-llvm=false" not in data:
+              raise SystemExit("Rust Makefile has no verified local LLVM setting")
+          print(f"Verified Rust bootstrap setting in {path} (replaced {count} occurrence(s))")
+          PY
+          else
+            echo "Rust feed Makefile not found; checking whether Rust is selected"
+            if grep -q '^CONFIG_PACKAGE_rust=y' .config; then
+              echo "Rust is selected but its feed Makefile is missing"
+              exit 1
+            fi
+          fi
           make -j2 V=s 2>&1 | tee "$GITHUB_WORKSPACE/compile.log"
 
       - name: Validate generated APK repositories
