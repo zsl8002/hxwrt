@@ -166,7 +166,7 @@ jobs:
 
           make defconfig 2>&1 | tee "$GITHUB_WORKSPACE/logs/defconfig.log"
 
-          for feed in passwall_luci passwall_packages; do
+          for feed in passwall_luci passwall_packages video; do
             if grep -q "^CONFIG_FEED_${feed}=" .config; then
               sed -i "s/^CONFIG_FEED_${feed}=.*/CONFIG_FEED_${feed}=m/" .config
             else
@@ -193,6 +193,7 @@ jobs:
             CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
             CONFIG_FEED_passwall_luci=m
             CONFIG_FEED_passwall_packages=m
+            CONFIG_FEED_video=m
           )
           for item in "${required[@]}"; do
             grep -Fxq "$item" .config || { echo "Required config missing after defconfig: $item"; exit 1; }
