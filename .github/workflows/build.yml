@@ -1,0 +1,185 @@
+name: HXWRT Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build even if this OpenWrt stable version was already released
+        required: false
+        default: "true"
+        type: boolean
+  schedule:
+    - cron: "17 2 * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build.yml"
+      - "config/**"
+      - "scripts/**"
+      - "README.md"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hxwrt-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout HXWRT configuration
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint \
+            binutils bison build-essential bzip2 ccache clang cmake cpio curl \
+            device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gperf haveged help2man intltool libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses-dev libncurses5-dev libncursesw5-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool lld llvm lrzsz msmtp nano \
+            p7zip p7zip-full patch pkgconf python3 python3-pyelftools \
+            python3-setuptools qemu-utils rsync scons squashfs-tools subversion \
+            swig time uglifyjs unzip upx-ucl uuid-dev wget xmlto xxd zlib1g-dev \
+            jq zstd
+
+      - name: Detect latest OpenWrt stable release
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$(curl -fsSL https://api.github.com/repos/openwrt/openwrt/releases/latest | jq -r '.tag_name')"
+          VERSION="${TAG#v}"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid stable tag: $TAG"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "OpenWrt stable release: $TAG"
+
+      - name: Check whether this stable version is already published
+        id: skip
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="hxwrt-${{ steps.version.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "$TAG already exists; scheduled build skipped."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clone ImmortalWrt stable source
+        if: steps.skip.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch openwrt-25.12 https://github.com/immortalwrt/immortalwrt.git immortalwrt
+          git -C immortalwrt log -1 --format='ImmortalWrt source commit: %H%nCommit date: %cI%nSubject: %s' | tee source-info.txt
+
+      - name: Configure feeds and packages
+        if: steps.skip.outputs.skip != 'true'
+        working-directory: immortalwrt
+        env:
+          HXWRT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cat >> feeds.conf.default <<'EOF'
+          src-git passwall_packages https://github.com/xiaorouji/openwrt-passwall-packages.git;main
+          src-git passwall_luci https://github.com/xiaorouji/openwrt-passwall.git;main
+          EOF
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          cp "$GITHUB_WORKSPACE/config/x86_64.config" .config
+          ./scripts/config --set-str CONFIG_VERSION_NUMBER "$HXWRT_VERSION"
+          make defconfig
+          ./scripts/diffconfig.sh > "$GITHUB_WORKSPACE/diffconfig.txt"
+          grep -E 'CONFIG_TARGET_x86_64=y|CONFIG_PACKAGE_luci-app-passwall=y|CONFIG_PACKAGE_luci-theme-argon=y|CONFIG_PACKAGE_luci-app-ttyd=y' .config
+
+      - name: Download sources
+        if: steps.skip.outputs.skip != 'true'
+        working-directory: immortalwrt
+        run: |
+          set -euo pipefail
+          make download -j8
+
+      - name: Compile firmware
+        if: steps.skip.outputs.skip != 'true'
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          set -o pipefail
+          make -j2 V=s 2>&1 | tee "$GITHUB_WORKSPACE/compile.log"
+
+      - name: Validate images and create QCOW2 copies
+        if: steps.skip.outputs.skip != 'true'
+        id: package
+        env:
+          HXWRT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          OUT="immortalwrt/bin/targets/x86/64"
+          test -d "$OUT"
+          mkdir -p dist
+          shopt -s nullglob
+          images=("$OUT"/*combined*.img.gz)
+          (("${#images[@]}" > 0)) || { echo "No combined x86/64 disk images found"; exit 1; }
+          for image in "${images[@]}"; do
+            base="$(basename "$image")"
+            cp "$image" "dist/HXWRT-$HXWRT_VERSION-x86-64-$base"
+            raw="$(mktemp --suffix=.img)"
+            gzip -dc "$image" > "$raw"
+            qemu-img info "$raw"
+            qcow_base="${base%.img.gz}.qcow2"
+            qemu-img convert -p -f raw -O qcow2 -o compat=1.1 "$raw" "dist/HXWRT-$HXWRT_VERSION-x86-64-$qcow_base"
+            qemu-img check "dist/HXWRT-$HXWRT_VERSION-x86-64-$qcow_base"
+            rm -f "$raw"
+          done
+          find "$OUT" -maxdepth 1 -type f \( -name '*.manifest' -o -name 'version.buildinfo' -o -name 'feeds.buildinfo' -o -name 'config.buildinfo' \) -exec cp {} dist/ \;
+          cp source-info.txt dist/
+          cp diffconfig.txt dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -lh dist
+          echo "count=$(find dist -maxdepth 1 -type f | wc -l)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
+        if: steps.skip.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HXWRT-${{ steps.version.outputs.version }}-x86-64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: success() && steps.skip.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HXWRT_VERSION: ${{ steps.version.outputs.version }}
+          OPENWRT_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG="hxwrt-$HXWRT_VERSION"
+          NOTES="$(mktemp)"
+          {
+            echo "# HXWRT $HXWRT_VERSION"
+            echo
+            echo "- Base: ImmortalWrt `openwrt-25.12`"
+            echo "- OpenWrt stable reference: $OPENWRT_TAG"
+            echo "- Target: Generic x86/64 (PVE)"
+            echo "- Preinstalled: PassWall, PassWall zh-cn, LuCI zh-cn, Argon, TTYD"
+            echo
+            echo "The source commit, build configuration and SHA256SUMS are included in the assets."
+            echo
+            echo "## PVE"
+            echo "Use the ext4 combined QCOW2 disk image for a writable VM disk. Verify the checksum before importing."
+          } > "$NOTES"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release delete "$TAG" --yes
+            git push origin ":refs/tags/$TAG" || true
+          fi
+          gh release create "$TAG" dist/* --title "HXWRT $HXWRT_VERSION - Generic x86/64" --notes-file "$NOTES"
