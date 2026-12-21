@@ -89,8 +89,8 @@ jobs:
         run: |
           set -euo pipefail
           cat >> feeds.conf.default <<'EOF'
-          src-git passwall_packages https://github.com/xiaorouji/openwrt-passwall-packages.git;main
-          src-git passwall_luci https://github.com/xiaorouji/openwrt-passwall.git;main
+          src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main
+          src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git;main
           EOF
           ./scripts/feeds update -a
           ./scripts/feeds install -a
@@ -114,6 +114,20 @@ jobs:
         run: |
           set -o pipefail
           make -j2 V=s 2>&1 | tee "$GITHUB_WORKSPACE/compile.log"
+
+      - name: Preserve failure logs for diagnosis
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HXWRT-build-failure-logs
+          path: |
+            compile.log
+            diffconfig.txt
+            source-info.txt
+            immortalwrt/.config
+            immortalwrt/logs/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Validate images and create QCOW2 copies
         if: steps.skip.outputs.skip != 'true'
