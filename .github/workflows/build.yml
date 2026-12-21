@@ -98,6 +98,10 @@ jobs:
           EOF
           ./scripts/feeds update -a 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-update.log"
           ./scripts/feeds install -a 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install.log"
+          # ImmortalWrt's luci feed also ships luci-app-passwall. Replace that
+          # link explicitly so HXWRT builds the maintained Openwrt-Passwall feed.
+          ./scripts/feeds uninstall luci-app-passwall 2>&1 | tee "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
+          ./scripts/feeds install -p passwall_luci luci-app-passwall 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
           cp "$GITHUB_WORKSPACE/config/x86_64.config" .config
           if grep -q '^CONFIG_VERSION_NUMBER=' .config; then
             sed -i "s/^CONFIG_VERSION_NUMBER=.*/CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"/" .config
