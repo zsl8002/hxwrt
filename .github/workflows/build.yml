@@ -130,9 +130,9 @@ jobs:
               printf '%s="%s"\n' "$key" "$value" >> .config
             fi
           }
-          # Version fields are inside the VERSIONOPT Kconfig menu; without
-          # enabling it, defconfig silently discards all custom version values.
-          printf '%s\n' 'CONFIG_VERSIONOPT=y' >> .config
+          # IMAGEOPT exposes the image-configuration menu; VERSIONOPT is
+          # hidden unless IMAGEOPT is enabled, so enable the parent first.
+          printf '%s\n' 'CONFIG_IMAGEOPT=y' 'CONFIG_VERSIONOPT=y' >> .config
           set_config_str CONFIG_VERSION_NUMBER "$HXWRT_VERSION"
           set_config_str CONFIG_VERSION_REPO "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION"
           set_config_str CONFIG_VERSION_DIST "HXWRT"
@@ -152,6 +152,7 @@ jobs:
           required=(
             CONFIG_TARGET_x86_64=y
             CONFIG_TARGET_x86_64_DEVICE_generic=y
+            CONFIG_IMAGEOPT=y
             CONFIG_VERSIONOPT=y
             CONFIG_PER_FEED_REPO=y
             CONFIG_SIGNED_PACKAGES=y
