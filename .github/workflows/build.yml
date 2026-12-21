@@ -121,6 +121,15 @@ jobs:
           EOF
 
           ./scripts/feeds update -a 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-update.log"
+
+          # Remove only unrelated feed recipes that produced recursive Kconfig
+          # dependencies in the previous build. They are not selected by HXWRT.
+          for package in dnsdist snort3 knot-resolver openappid luci-app-weechat; do
+            while IFS= read -r -d '' makefile; do
+              rm -rf "$(dirname "$makefile")"
+              echo "Pruned unrelated recursive-Kconfig package: $package"
+            done < <(find feeds -type f -path "*/$package/Makefile" -print0)
+          done
           ./scripts/feeds install -a -p packages 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install-packages.log"
           ./scripts/feeds install -a -p luci 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install-luci.log"
           ./scripts/feeds install -a -p passwall_packages 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install-passwall-packages.log"
@@ -176,6 +185,10 @@ jobs:
           grep -Fxq "CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"" .config
           grep -Fxq "CONFIG_VERSION_REPO=\"https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION\"" .config
           grep -Fxq 'CONFIG_VERSION_DIST="HXWRT"' .config
+          if grep -q 'recursive dependency detected' "$GITHUB_WORKSPACE/logs/defconfig.log" "$GITHUB_WORKSPACE/logs/defconfig-final.log"; then
+            echo "Recursive Kconfig dependency remains after feed cleanup"
+            exit 1
+          fi
           if grep -q '^CONFIG_PACKAGE_luci-app-passwall2=y' .config; then
             echo "PassWall2 must not be included in HXWRT"
             exit 1
@@ -207,6 +220,16 @@ jobs:
           [[ -s "$REPO_FILE" ]] || { echo "Generated distfeeds.list not found"; exit 1; }
           cp "$REPO_FILE" apk-repositories.txt
           cat "$REPO_FILE"
+
+          MANIFEST="$(find immortalwrt/bin/targets/x86/64 -maxdepth 1 -type f -name '*.manifest' -print -quit)"
+          [[ -s "$MANIFEST" ]] || { echo "Firmware package manifest not found"; exit 1; }
+          for package in luci-app-passwall luci-i18n-passwall-zh-cn luci-i18n-base-zh-cn luci-theme-argon luci-app-ttyd ttyd luci-i18n-ttyd-zh-cn; do
+            grep -Eq "^$package[[:space:]]" "$MANIFEST" || { echo "Required package missing from firmware manifest: $package"; exit 1; }
+          done
+          if grep -Eq '^luci-app-passwall2[[:space:]]' "$MANIFEST"; then
+            echo "PassWall2 unexpectedly present in firmware manifest"
+            exit 1
+          fi
 
           ACTIVE_REPOS="$(grep -vE '^[[:space:]]*(#|$)' "$REPO_FILE" || true)"
           [[ -n "$ACTIVE_REPOS" ]] || { echo "No active APK repositories were generated"; exit 1; }
