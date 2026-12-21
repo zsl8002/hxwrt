@@ -176,7 +176,7 @@ jobs:
             grep '^CONFIG_VERSION_NUMBER=' .config || true
             exit 1
           }
-          REPO_VALUE="$(sed -n 's/^CONFIG_VERSION_REPO="\\(.*\\)"$/\\1/p' .config)"
+          REPO_VALUE="$(awk -F'"' '/^CONFIG_VERSION_REPO=/{print $2}' .config)"
           REPO_VALUE="${REPO_VALUE%/}"
           EXPECTED_REPO="https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION"
           [[ "$REPO_VALUE" == "$EXPECTED_REPO" ]] || {
