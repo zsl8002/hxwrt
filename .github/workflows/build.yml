@@ -2,12 +2,6 @@ name: HXWRT Build
 
 on:
   workflow_dispatch:
-    inputs:
-      force:
-        description: Build even if this OpenWrt stable version was already released
-        required: false
-        default: "true"
-        type: boolean
   schedule:
     - cron: "17 2 * * *"
   push:
@@ -32,6 +26,12 @@ jobs:
     steps:
       - name: Checkout HXWRT configuration
         uses: actions/checkout@v4
+
+      - name: Initialize diagnostics
+        run: |
+          mkdir -p logs
+          : > compile.log
+          printf 'HXWRT workflow started at %s\\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" > logs/diagnostics.log
 
       - name: Install build dependencies
         run: |
@@ -58,7 +58,7 @@ jobs:
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid stable tag: $TAG"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "OpenWrt stable release: $TAG"
+          echo "OpenWrt stable release: $TAG" | tee -a "$GITHUB_WORKSPACE/logs/diagnostics.log"
 
       - name: Check whether this stable version is already published
         id: skip
@@ -126,6 +126,7 @@ jobs:
             source-info.txt
             immortalwrt/.config
             immortalwrt/logs/
+            logs/
           if-no-files-found: warn
           retention-days: 14
 
@@ -182,7 +183,7 @@ jobs:
           {
             echo "# HXWRT $HXWRT_VERSION"
             echo
-            echo "- Base: ImmortalWrt `openwrt-25.12`"
+            echo '- Base: ImmortalWrt `openwrt-25.12`'
             echo "- OpenWrt stable reference: $OPENWRT_TAG"
             echo "- Target: Generic x86/64 (PVE)"
             echo "- Preinstalled: PassWall, PassWall zh-cn, LuCI zh-cn, Argon, TTYD"
@@ -193,7 +194,8 @@ jobs:
             echo "Use the ext4 combined QCOW2 disk image for a writable VM disk. Verify the checksum before importing."
           } > "$NOTES"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release delete "$TAG" --yes
-            git push origin ":refs/tags/$TAG" || true
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "HXWRT $HXWRT_VERSION - Generic x86/64" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" dist/* --title "HXWRT $HXWRT_VERSION - Generic x86/64" --notes-file "$NOTES"
           fi
-          gh release create "$TAG" dist/* --title "HXWRT $HXWRT_VERSION - Generic x86/64" --notes-file "$NOTES"
