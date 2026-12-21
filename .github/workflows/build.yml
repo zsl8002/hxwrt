@@ -48,38 +48,21 @@ jobs:
             swig time uglifyjs unzip upx-ucl uuid-dev wget xmlto xxd zlib1g-dev \
             jq zstd
 
-      - name: Detect latest OpenWrt stable release
+      - name: Detect latest ImmortalWrt stable release
         id: version
         shell: bash
         run: |
           set -euo pipefail
-          echo "Querying upstream stable tags from git.openwrt.org" | tee -a "$GITHUB_WORKSPACE/logs/diagnostics.log"
-          TAG="$(git ls-remote --tags --refs https://git.openwrt.org/openwrt/openwrt.git 'refs/tags/v*' \
+          echo "Querying ImmortalWrt stable tags" | tee -a "$GITHUB_WORKSPACE/logs/diagnostics.log"
+          TAG="$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git 'refs/tags/v*' \
             | awk -F/ '$NF ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ { print $NF }' \
             | sort -V | tail -n 1)"
-          [[ -n "$TAG" ]] || { echo "Could not detect an OpenWrt stable release tag" | tee -a "$GITHUB_WORKSPACE/logs/diagnostics.log"; exit 1; }
-          VERSION="${TAG#v}"
+          [[ -n "$TAG" ]] || { echo "Could not detect an ImmortalWrt stable release tag"; exit 1; }
+          VERSION="\${TAG#v}"
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid stable tag: $TAG"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "OpenWrt stable release: $TAG" | tee -a "$GITHUB_WORKSPACE/logs/diagnostics.log"
-
-      - name: Detect matching ImmortalWrt stable release
-        id: immortal
-        shell: bash
-        run: |
-          set -euo pipefail
-          SERIES="${{ steps.version.outputs.version }}"
-          SERIES="${SERIES%.*}"
-          TAG="$(git ls-remote --tags --refs https://github.com/immortalwrt/immortalwrt.git "refs/tags/v${SERIES}.*" \
-            | awk -F/ -v series="$SERIES" '$NF ~ "^v" series "\\.[0-9]+$" { print $NF }' \
-            | sort -V | tail -n 1)"
-          [[ -n "$TAG" ]] || { echo "No ImmortalWrt stable tag found for series $SERIES"; exit 1; }
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid ImmortalWrt tag: $TAG"; exit 1; }
-          VERSION="${TAG#v}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "ImmortalWrt stable base: $TAG" | tee -a "$GITHUB_WORKSPACE/logs/diagnostics.log"
+          echo "ImmortalWrt stable release: $TAG" | tee -a "$GITHUB_WORKSPACE/logs/diagnostics.log"
 
       - name: Check whether this stable version is already published
         id: skip
@@ -98,7 +81,7 @@ jobs:
       - name: Clone ImmortalWrt stable source
         if: steps.skip.outputs.skip != 'true'
         env:
-          IMMORTALWRT_TAG: ${{ steps.immortal.outputs.tag }}
+          IMMORTALWRT_TAG: ${{ steps.version.outputs.tag }}
         run: |
           set -euo pipefail
           git clone --depth 1 --branch "$IMMORTALWRT_TAG" https://github.com/immortalwrt/immortalwrt.git immortalwrt 2>&1 | tee logs/source-clone.log
@@ -112,7 +95,7 @@ jobs:
         working-directory: immortalwrt
         env:
           HXWRT_VERSION: ${{ steps.version.outputs.version }}
-          IMMORTALWRT_VERSION: ${{ steps.immortal.outputs.version }}
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           cat >> feeds.conf.default <<'EOF'
@@ -213,7 +196,7 @@ jobs:
       - name: Validate generated APK repositories
         if: steps.skip.outputs.skip != 'true'
         env:
-          IMMORTALWRT_VERSION: ${{ steps.immortal.outputs.version }}
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           REPO_FILE="$(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/distfeeds.list' -type f -print -quit)"
@@ -267,7 +250,7 @@ jobs:
         id: package
         env:
           HXWRT_VERSION: ${{ steps.version.outputs.version }}
-          IMMORTALWRT_VERSION: ${{ steps.immortal.outputs.version }}
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           OUT="immortalwrt/bin/targets/x86/64"
@@ -309,9 +292,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HXWRT_VERSION: ${{ steps.version.outputs.version }}
-          OPENWRT_TAG: ${{ steps.version.outputs.tag }}
-          IMMORTALWRT_TAG: ${{ steps.immortal.outputs.tag }}
-          IMMORTALWRT_VERSION: ${{ steps.immortal.outputs.version }}
+          IMMORTALWRT_TAG: ${{ steps.version.outputs.tag }}
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           TAG="hxwrt-$HXWRT_VERSION"
@@ -320,7 +302,6 @@ jobs:
             echo "# HXWRT $HXWRT_VERSION"
             echo
             echo "- Base: ImmortalWrt stable $IMMORTALWRT_TAG"
-            echo "- OpenWrt stable reference: $OPENWRT_TAG"
             echo "- APK repositories: ImmortalWrt $IMMORTALWRT_VERSION stable feeds; unpublished PassWall source feeds are excluded from the device repository list."
             echo "- Target: Generic x86/64 (PVE)"
             echo "- Preinstalled: PassWall, PassWall zh-cn, LuCI zh-cn, Argon, TTYD"
