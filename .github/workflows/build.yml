@@ -165,9 +165,26 @@ jobs:
           for item in "${required[@]}"; do
             grep -Fxq "$item" .config || { echo "Required config missing after defconfig: $item"; exit 1; }
           done
-          grep -Fxq "CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"" .config
-          grep -Fxq "CONFIG_VERSION_REPO=\"https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION\"" .config
-          grep -Fxq 'CONFIG_VERSION_DIST="HXWRT"' .config
+          # Kconfig may normalize repository URLs with a trailing slash.
+          # Validate the semantic value and print all version fields on failure.
+          grep -Fxq "CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"" .config || {
+            echo "CONFIG_VERSION_NUMBER mismatch"
+            grep '^CONFIG_VERSION_NUMBER=' .config || true
+            exit 1
+          }
+          REPO_VALUE="$(sed -n 's/^CONFIG_VERSION_REPO="\\(.*\\)"$/\\1/p' .config)"
+          REPO_VALUE="${REPO_VALUE%/}"
+          EXPECTED_REPO="https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION"
+          [[ "$REPO_VALUE" == "$EXPECTED_REPO" ]] || {
+            echo "CONFIG_VERSION_REPO mismatch: expected $EXPECTED_REPO, got $REPO_VALUE"
+            grep '^CONFIG_VERSION_REPO=' .config || true
+            exit 1
+          }
+          grep -Fxq 'CONFIG_VERSION_DIST="HXWRT"' .config || {
+            echo "CONFIG_VERSION_DIST mismatch"
+            grep '^CONFIG_VERSION_DIST=' .config || true
+            exit 1
+          }
           if grep -q 'recursive dependency detected' "$GITHUB_WORKSPACE/logs/defconfig.log" "$GITHUB_WORKSPACE/logs/defconfig-final.log"; then
             echo "Recursive Kconfig dependency remains after feed cleanup"
             exit 1
