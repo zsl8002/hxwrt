@@ -102,7 +102,7 @@ jobs:
           if grep -q '^CONFIG_VERSION_NUMBER=' .config; then
             sed -i "s/^CONFIG_VERSION_NUMBER=.*/CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"/" .config
           else
-            printf '\\nCONFIG_VERSION_NUMBER="%s"\\n' "$HXWRT_VERSION" >> .config
+            printf '\nCONFIG_VERSION_NUMBER="%s"\n' "$HXWRT_VERSION" >> .config
           fi
           make defconfig 2>&1 | tee "$GITHUB_WORKSPACE/logs/defconfig.log"
           ./scripts/diffconfig.sh > "$GITHUB_WORKSPACE/diffconfig.txt"
