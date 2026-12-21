@@ -249,7 +249,7 @@ jobs:
           path = pathlib.Path(sys.argv[1])
           data = path.read_text()
           data, count = __import__("re").subn(
-              r"--set=llvm\\.download-ci-llvm=true",
+              r"--set=llvm[.]download-ci-llvm=true",
               "--set=llvm.download-ci-llvm=false",
               data,
           )
