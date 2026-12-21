@@ -82,7 +82,7 @@ jobs:
         if: steps.skip.outputs.skip != 'true'
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch openwrt-25.12 https://github.com/immortalwrt/immortalwrt.git immortalwrt
+          git clone --depth 1 --branch openwrt-25.12 https://github.com/immortalwrt/immortalwrt.git immortalwrt 2>&1 | tee logs/source-clone.log
           git -C immortalwrt log -1 --format='ImmortalWrt source commit: %H%nCommit date: %cI%nSubject: %s' | tee source-info.txt
 
       - name: Configure feeds and packages
@@ -96,11 +96,11 @@ jobs:
           src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main
           src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git;main
           EOF
-          ./scripts/feeds update -a
-          ./scripts/feeds install -a
+          ./scripts/feeds update -a 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-update.log"
+          ./scripts/feeds install -a 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install.log"
           cp "$GITHUB_WORKSPACE/config/x86_64.config" .config
           ./scripts/config --set-str CONFIG_VERSION_NUMBER "$HXWRT_VERSION"
-          make defconfig
+          make defconfig 2>&1 | tee "$GITHUB_WORKSPACE/logs/defconfig.log"
           ./scripts/diffconfig.sh > "$GITHUB_WORKSPACE/diffconfig.txt"
           grep -E 'CONFIG_TARGET_x86_64=y|CONFIG_PACKAGE_luci-app-passwall=y|CONFIG_PACKAGE_luci-theme-argon=y|CONFIG_PACKAGE_luci-app-ttyd=y' .config
 
@@ -109,7 +109,7 @@ jobs:
         working-directory: immortalwrt
         run: |
           set -euo pipefail
-          make download -j8
+          make download -j8 2>&1 | tee "$GITHUB_WORKSPACE/logs/download.log"
 
       - name: Compile firmware
         if: steps.skip.outputs.skip != 'true'
