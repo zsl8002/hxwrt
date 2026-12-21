@@ -31,7 +31,7 @@ jobs:
         run: |
           mkdir -p logs
           : > compile.log
-          printf 'HXWRT workflow started at %s\\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" > logs/diagnostics.log
+          printf 'HXWRT workflow started at %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" > logs/diagnostics.log
 
       - name: Install build dependencies
         run: |
