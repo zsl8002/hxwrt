@@ -121,6 +121,25 @@ jobs:
           ./scripts/feeds uninstall luci-app-passwall 2>&1 | tee "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
           ./scripts/feeds install -p passwall_luci luci-app-passwall 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
 
+          # Rust's bootstrap currently requests a CI LLVM bundle that returns
+          # 404 on the GitHub runner. Build LLVM from source instead of relying
+          # on the unavailable CI artifact.
+          RUST_MAKEFILE="feeds/packages/lang/rust/Makefile"
+          if [[ -f "$RUST_MAKEFILE" ]]; then
+            if grep -q -- '--set=llvm.download-ci-llvm=true' "$RUST_MAKEFILE"; then
+              sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$RUST_MAKEFILE"
+              echo "Disabled unavailable Rust CI LLVM download; Rust will build LLVM locally."
+            elif grep -q -- '--set=llvm.download-ci-llvm=false' "$RUST_MAKEFILE"; then
+              echo "Rust CI LLVM download is already disabled."
+            else
+              echo "Rust Makefile LLVM bootstrap option changed; refusing an unverified build."
+              grep -n 'download-ci-llvm' "$RUST_MAKEFILE" || true
+              exit 1
+            fi
+          else
+            echo "Rust Makefile not present in packages feed; skipping Rust LLVM workaround."
+          fi
+
           cp "$GITHUB_WORKSPACE/config/x86_64.config" .config
           set_config_str() {
             local key="$1" value="$2"
