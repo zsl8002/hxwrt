@@ -121,24 +121,31 @@ jobs:
           ./scripts/feeds uninstall luci-app-passwall 2>&1 | tee "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
           ./scripts/feeds install -p passwall_luci luci-app-passwall 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
 
-          # Rust's bootstrap currently requests a CI LLVM bundle that returns
-          # 404 on the GitHub runner. Build LLVM from source instead of relying
-          # on the unavailable CI artifact.
-          RUST_MAKEFILE="feeds/packages/lang/rust/Makefile"
-          if [[ -f "$RUST_MAKEFILE" ]]; then
-            if grep -q -- '--set=llvm.download-ci-llvm=true' "$RUST_MAKEFILE"; then
-              sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$RUST_MAKEFILE"
-              echo "Disabled unavailable Rust CI LLVM download; Rust will build LLVM locally."
-            elif grep -q -- '--set=llvm.download-ci-llvm=false' "$RUST_MAKEFILE"; then
-              echo "Rust CI LLVM download is already disabled."
-            else
-              echo "Rust Makefile LLVM bootstrap option changed; refusing an unverified build."
-              grep -n 'download-ci-llvm' "$RUST_MAKEFILE" || true
+          # Rust 1.96 CI LLVM artifacts can return 404 after their retention
+          # window. Patch both the feed source and the installed package recipe:
+          # feeds installation may expose a copied recipe under package/feeds.
+          rust_makefiles=()
+          for candidate in feeds/packages/lang/rust/Makefile package/feeds/packages/rust/Makefile; do
+            [[ -f "$candidate" ]] && rust_makefiles+=("$candidate")
+          done
+          (("${#rust_makefiles[@]}" > 0)) || {
+            echo "Rust Makefile not found in either feed or installed package tree."
+            find feeds package/feeds -path '*/rust/Makefile' -print 2>/dev/null || true
+            exit 1
+          }
+          for rust_makefile in "${rust_makefiles[@]}"; do
+            sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/g' "$rust_makefile"
+            if ! grep -q -- '--set=llvm.download-ci-llvm=false' "$rust_makefile"; then
+              echo "Failed to disable CI LLVM download in $rust_makefile"
+              grep -n 'download-ci-llvm' "$rust_makefile" || true
               exit 1
             fi
-          else
-            echo "Rust Makefile not present in packages feed; skipping Rust LLVM workaround."
-          fi
+            if grep -q -- '--set=llvm.download-ci-llvm=true' "$rust_makefile"; then
+              echo "CI LLVM download remains enabled in $rust_makefile"
+              exit 1
+            fi
+            echo "Verified local LLVM build setting in $rust_makefile"
+          done
 
           cp "$GITHUB_WORKSPACE/config/x86_64.config" .config
           set_config_str() {
