@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 360
     steps:
       - name: Checkout HXWRT configuration
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Initialize diagnostics
         run: |
@@ -309,7 +309,7 @@ jobs:
 
       - name: Preserve failure logs for diagnosis
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: HXWRT-build-failure-logs
           path: |
@@ -358,7 +358,7 @@ jobs:
 
       - name: Upload build artifacts
         if: steps.skip.outputs.skip != 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: HXWRT-${{ steps.version.outputs.version }}-x86-64
           path: dist/*
