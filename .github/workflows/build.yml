@@ -166,13 +166,15 @@ jobs:
 
           make defconfig 2>&1 | tee "$GITHUB_WORKSPACE/logs/defconfig.log"
 
-          for feed in passwall_luci passwall_packages video; do
-            if grep -q "^CONFIG_FEED_${feed}=" .config; then
-              sed -i "s/^CONFIG_FEED_${feed}=.*/CONFIG_FEED_${feed}=m/" .config
-            else
-              printf 'CONFIG_FEED_%s=m\n' "$feed" >> .config
-            fi
-          done
+          # PassWall recipes are installed from source feeds and compiled into
+          # the firmware, but must NOT become unsigned runtime APK repositories.
+          # Disable per-feed repositories so devices use only signed stable feeds.
+          sed -i '/^CONFIG_FEED_\(passwall_luci\|passwall_packages\|video\)=/d' .config
+          if grep -q '^CONFIG_PER_FEED_REPO=' .config; then
+            sed -i 's/^CONFIG_PER_FEED_REPO=.*/# CONFIG_PER_FEED_REPO is not set/' .config
+          else
+            printf '%s\n' '# CONFIG_PER_FEED_REPO is not set' >> .config
+          fi
           make defconfig 2>&1 | tee "$GITHUB_WORKSPACE/logs/defconfig-final.log"
 
           ./scripts/diffconfig.sh > "$GITHUB_WORKSPACE/diffconfig.txt"
@@ -181,7 +183,7 @@ jobs:
             CONFIG_TARGET_x86_64_DEVICE_generic=y
             CONFIG_IMAGEOPT=y
             CONFIG_VERSIONOPT=y
-            CONFIG_PER_FEED_REPO=y
+            # CONFIG_PER_FEED_REPO is not set
             CONFIG_SIGNED_PACKAGES=y
             CONFIG_DOWNLOAD_CHECK_CERTIFICATE=y
             CONFIG_PACKAGE_luci-app-passwall=y
@@ -191,13 +193,15 @@ jobs:
             CONFIG_PACKAGE_luci-app-ttyd=y
             CONFIG_PACKAGE_ttyd=y
             CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
-            CONFIG_FEED_passwall_luci=m
-            CONFIG_FEED_passwall_packages=m
-            CONFIG_FEED_video=m
           )
           for item in "${required[@]}"; do
             grep -Fxq "$item" .config || { echo "Required config missing after defconfig: $item"; exit 1; }
           done
+          if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config; then
+            echo "PassWall/video feed repositories must not be enabled as runtime APK feeds"
+            grep -E '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config || true
+            exit 1
+          fi
           # Kconfig may normalize repository URLs with a trailing slash.
           # Validate the semantic value and print all version fields on failure.
           grep -Fxq "CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"" .config || {
@@ -294,7 +298,7 @@ jobs:
 
           ACTIVE_REPOS="$(grep -vE '^[[:space:]]*(#|$)' "$REPO_FILE" || true)"
           [[ -n "$ACTIVE_REPOS" ]] || { echo "No active APK repositories were generated"; exit 1; }
-          if grep -E '^[[:space:]]*[^#].*(SNAPSHOT|passwall_luci|passwall_packages)' "$REPO_FILE"; then
+          if grep -E '^[[:space:]]*[^#].*(SNAPSHOT|passwall|sourceforge\\.net)' "$REPO_FILE"; then
             echo "Invalid or unpublished repository URL found in distfeeds.list"
             exit 1
           fi
