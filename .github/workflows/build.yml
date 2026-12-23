@@ -183,7 +183,6 @@ jobs:
             CONFIG_TARGET_x86_64_DEVICE_generic=y
             CONFIG_IMAGEOPT=y
             CONFIG_VERSIONOPT=y
-            # CONFIG_PER_FEED_REPO is not set
             CONFIG_SIGNED_PACKAGES=y
             CONFIG_DOWNLOAD_CHECK_CERTIFICATE=y
             CONFIG_PACKAGE_luci-app-passwall=y
@@ -197,6 +196,11 @@ jobs:
           for item in "${required[@]}"; do
             grep -Fxq "$item" .config || { echo "Required config missing after defconfig: $item"; exit 1; }
           done
+          grep -Fxq '# CONFIG_PER_FEED_REPO is not set' .config || {
+            echo "Per-feed repositories must be disabled"
+            grep '^CONFIG_PER_FEED_REPO' .config || true
+            exit 1
+          }
           if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config; then
             echo "PassWall/video feed repositories must not be enabled as runtime APK feeds"
             grep -E '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config || true
