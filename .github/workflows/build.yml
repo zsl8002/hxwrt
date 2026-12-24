@@ -303,7 +303,7 @@ jobs:
           set -euo pipefail
           WORLD_FIX="$(find immortalwrt/build_dir -type f -path '*/etc/uci-defaults/99-hxwrt-apk-world' -print -quit)"
           [[ -s "$WORLD_FIX" ]] || { echo "First-boot APK world repair script missing from rootfs"; exit 1; }
-          grep -q '^base-files=' "$WORLD_FIX" && { echo "Unexpected base-files pin in repair script"; exit 1; }
+          grep -q 'sed -i -E' "$WORLD_FIX" || { echo "APK world repair rule missing"; exit 1; }
           REPO_FILE="$(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/distfeeds.list' -type f -print -quit)"
           [[ -s "$REPO_FILE" ]] || { echo "Generated distfeeds.list not found"; exit 1; }
           cp "$REPO_FILE" apk-repositories.txt
