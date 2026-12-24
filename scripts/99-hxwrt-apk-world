@@ -1,0 +1,16 @@
+#!/bin/sh
+# HXWRT: keep base-files upgradeable from the matching signed stable feed.
+# Do not remove version constraints from kernel or ABI-coupled packages.
+WORLD="/etc/apk/world"
+
+[ -f "$WORLD" ] || exit 0
+
+sed -i -E 's/^base-files=[^[:space:]]+$/base-files/' "$WORLD"
+
+if grep -q '^base-files=' "$WORLD"; then
+	logger -t hxwrt-apk-world "Failed to remove stale base-files version pin"
+	exit 1
+fi
+
+logger -t hxwrt-apk-world "Removed stale base-files version pin"
+exit 0
