@@ -161,6 +161,10 @@ jobs:
           done
 
           cp "$GITHUB_WORKSPACE/config/x86_64.config" .config
+          # Install a first-boot fix for the stale base-files APK world pin.
+          # Keep ABI-sensitive kernel/module constraints untouched.
+          mkdir -p files/etc/uci-defaults
+          install -m 0755 "$GITHUB_WORKSPACE/scripts/99-hxwrt-apk-world" files/etc/uci-defaults/99-hxwrt-apk-world
           set_config_str() {
             local key="$1" value="$2"
             if grep -q "^${key}=" .config; then
@@ -297,6 +301,9 @@ jobs:
           IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          WORLD_FIX="$(find immortalwrt/build_dir -type f -path '*/etc/uci-defaults/99-hxwrt-apk-world' -print -quit)"
+          [[ -s "$WORLD_FIX" ]] || { echo "First-boot APK world repair script missing from rootfs"; exit 1; }
+          grep -q '^base-files=' "$WORLD_FIX" && { echo "Unexpected base-files pin in repair script"; exit 1; }
           REPO_FILE="$(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/distfeeds.list' -type f -print -quit)"
           [[ -s "$REPO_FILE" ]] || { echo "Generated distfeeds.list not found"; exit 1; }
           cp "$REPO_FILE" apk-repositories.txt
