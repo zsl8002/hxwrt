@@ -121,6 +121,18 @@ jobs:
           ./scripts/feeds uninstall luci-app-passwall 2>&1 | tee "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
           ./scripts/feeds install -p passwall_luci luci-app-passwall 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
 
+          # PassWall feeds are build-time sources only. Their packages are now
+          # installed into package/feeds, so remove the feed declarations before
+          # OpenWrt generates device-side APK repository lists. This prevents
+          # third-party/unsigned SourceForge feeds from leaking into customfeeds.list.
+          sed -i '/^src-git passwall_packages[[:space:]]/d; /^src-git passwall_luci[[:space:]]/d' feeds.conf.default
+          if grep -Eq '^src-(git|hg|svn|bzr)[[:space:]]+passwall_(packages|luci)[[:space:]]' feeds.conf.default; then
+            echo "PassWall build-time feed declarations remain in feeds.conf.default"
+            grep -nE 'passwall_(packages|luci)' feeds.conf.default
+            exit 1
+          fi
+          echo "PassWall packages remain installed for compilation; runtime feed declarations removed."
+
           # Rust 1.96 CI LLVM artifacts can return 404 after their retention
           # window. Patch both the feed source and the installed package recipe:
           # feeds installation may expose a copied recipe under package/feeds.
@@ -300,6 +312,16 @@ jobs:
             exit 1
           fi
 
+          # Inspect every generated APK repository list, not only distfeeds.list.
+          # A firmware must never ship unsigned third-party PassWall repositories.
+          while IFS= read -r repo_file; do
+            [[ -f "$repo_file" ]] || continue
+            if grep -Eiq 'sourceforge[.]net|openwrt-passwall-build|passwall_packages|passwall_luci|passwall2' "$repo_file"; then
+              echo "Forbidden third-party PassWall repository found in generated rootfs: $repo_file"
+              cat "$repo_file"
+              exit 1
+            fi
+          done < <(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/*' -type f -print)
           ACTIVE_REPOS="$(grep -vE '^[[:space:]]*(#|$)' "$REPO_FILE" || true)"
           [[ -n "$ACTIVE_REPOS" ]] || { echo "No active APK repositories were generated"; exit 1; }
           if grep -E '^[[:space:]]*[^#].*(SNAPSHOT|passwall|sourceforge\\.net)' "$REPO_FILE"; then
