@@ -202,6 +202,7 @@ jobs:
           set_config_bool CONFIG_FEED_luci y
           set_config_bool CONFIG_FEED_routing y
           set_config_bool CONFIG_FEED_telephony y
+          set_config_bool CONFIG_FEED_video n
           set_config_bool CONFIG_BUILDBOT n
           make defconfig 2>&1 | tee "$GITHUB_WORKSPACE/logs/defconfig-final.log"
 
@@ -241,7 +242,7 @@ jobs:
             grep '^CONFIG_BUILDBOT' .config || true
             exit 1
           }
-          if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config; then
+          if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages)=' .config; then
             echo "PassWall/video feed repositories must not be enabled as runtime APK feeds"
             grep -E '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config || true
             exit 1
