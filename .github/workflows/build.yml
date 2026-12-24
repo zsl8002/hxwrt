@@ -237,7 +237,465 @@ jobs:
               exit 1
             }
           done
-          grep -Eq '^# CONFIG_BUILDBOT is not set          if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config; then
+          grep -Eq '^# CONFIG_BUILDBOT is not set
+            echo "PassWall/video feed repositories must not be enabled as runtime APK feeds"
+            grep -E '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config || true
+            exit 1
+          fi
+          # Kconfig may normalize repository URLs with a trailing slash.
+          # Validate the semantic value and print all version fields on failure.
+          grep -Fxq "CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"" .config || {
+            echo "CONFIG_VERSION_NUMBER mismatch"
+            grep '^CONFIG_VERSION_NUMBER=' .config || true
+            exit 1
+          }
+          REPO_VALUE="$(awk -F'"' '/^CONFIG_VERSION_REPO=/{print $2}' .config)"
+          REPO_VALUE="${REPO_VALUE%/}"
+          EXPECTED_REPO="https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION"
+          [[ "$REPO_VALUE" == "$EXPECTED_REPO" ]] || {
+            echo "CONFIG_VERSION_REPO mismatch: expected $EXPECTED_REPO, got $REPO_VALUE"
+            grep '^CONFIG_VERSION_REPO=' .config || true
+            exit 1
+          }
+          grep -Fxq 'CONFIG_VERSION_DIST="HXWRT"' .config || {
+            echo "CONFIG_VERSION_DIST mismatch"
+            grep '^CONFIG_VERSION_DIST=' .config || true
+            exit 1
+          }
+          if grep -q 'recursive dependency detected' "$GITHUB_WORKSPACE/logs/defconfig.log" "$GITHUB_WORKSPACE/logs/defconfig-final.log"; then
+            echo "Recursive Kconfig dependency remains after feed cleanup"
+            exit 1
+          fi
+          if grep -q '^CONFIG_PACKAGE_luci-app-passwall2=y' .config; then
+            echo "PassWall2 must not be included in HXWRT"
+            exit 1
+          fi
+          grep -E '^(CONFIG_VERSION_NUMBER|CONFIG_VERSION_REPO|CONFIG_VERSION_DIST|CONFIG_TARGET_x86_64|CONFIG_SIGNED_PACKAGES|CONFIG_DOWNLOAD_CHECK_CERTIFICATE|CONFIG_PACKAGE_luci-app-passwall|CONFIG_PACKAGE_luci-i18n-passwall-zh-cn|CONFIG_PACKAGE_luci-theme-argon|CONFIG_PACKAGE_luci-app-ttyd|CONFIG_FEED_passwall_[^=]+)=' .config
+
+      - name: Download sources
+        if: steps.skip.outputs.skip != 'true'
+        working-directory: immortalwrt
+        run: |
+          set -euo pipefail
+          make download -j8 2>&1 | tee "$GITHUB_WORKSPACE/logs/download.log"
+
+      - name: Compile firmware
+        if: steps.skip.outputs.skip != 'true'
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Enforce the Rust bootstrap setting at the final point before make.
+          # The feed Makefile is the recipe used by the host-compile target.
+          RUST_MAKEFILE="feeds/packages/lang/rust/Makefile"
+          if [[ -f "$RUST_MAKEFILE" ]]; then
+            python3 - "$RUST_MAKEFILE" <<'PY'
+          import pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          data = path.read_text()
+          data, count = __import__("re").subn(
+              r"--set=llvm[.]download-ci-llvm=true",
+              "--set=llvm.download-ci-llvm=false",
+              data,
+          )
+          if count:
+              path.write_text(data)
+          if "--set=llvm.download-ci-llvm=true" in data:
+              raise SystemExit("Rust CI LLVM download is still enabled")
+          if "--set=llvm.download-ci-llvm=false" not in data:
+              raise SystemExit("Rust Makefile has no verified local LLVM setting")
+          print(f"Verified Rust bootstrap setting in {path} (replaced {count} occurrence(s))")
+          PY
+          else
+            echo "Rust feed Makefile not found; checking whether Rust is selected"
+            if grep -q '^CONFIG_PACKAGE_rust=y' .config; then
+              echo "Rust is selected but its feed Makefile is missing"
+              exit 1
+            fi
+          fi
+          make -j2 V=s 2>&1 | tee "$GITHUB_WORKSPACE/compile.log"
+
+      - name: Validate generated APK repositories
+        if: steps.skip.outputs.skip != 'true'
+        env:
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          WORLD_FIX="$(find immortalwrt/build_dir -type f -path '*/etc/uci-defaults/99-hxwrt-apk-world' -print -quit)"
+          [[ -s "$WORLD_FIX" ]] || { echo "First-boot APK world repair script missing from rootfs"; exit 1; }
+          grep -q 'sed -i -E' "$WORLD_FIX" || { echo "APK world repair rule missing"; exit 1; }
+          REPO_FILE="$(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/distfeeds.list' -type f -print -quit)"
+          [[ -s "$REPO_FILE" ]] || { echo "Generated distfeeds.list not found"; exit 1; }
+          cp "$REPO_FILE" apk-repositories.txt
+          cat "$REPO_FILE"
+
+          MANIFEST="$(find immortalwrt/bin/targets/x86/64 -maxdepth 1 -type f -name '*.manifest' -print -quit)"
+          [[ -s "$MANIFEST" ]] || { echo "Firmware package manifest not found"; exit 1; }
+          for package in luci-app-passwall luci-i18n-passwall-zh-cn luci-i18n-base-zh-cn luci-theme-argon luci-app-ttyd ttyd luci-i18n-ttyd-zh-cn; do
+            grep -Eq "^$package[[:space:]]" "$MANIFEST" || { echo "Required package missing from firmware manifest: $package"; exit 1; }
+          done
+          if grep -Eq '^luci-app-passwall2[[:space:]]' "$MANIFEST"; then
+            echo "PassWall2 unexpectedly present in firmware manifest"
+            exit 1
+          fi
+
+          # Inspect every generated APK repository list, not only distfeeds.list.
+          # A firmware must never ship unsigned third-party PassWall repositories.
+          while IFS= read -r repo_file; do
+            [[ -f "$repo_file" ]] || continue
+            if grep -Eiq 'sourceforge[.]net|openwrt-passwall-build|passwall_packages|passwall_luci|passwall2' "$repo_file"; then
+              echo "Forbidden third-party PassWall repository found in generated rootfs: $repo_file"
+              cat "$repo_file"
+              exit 1
+            fi
+          done < <(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/*' -type f -print)
+          ACTIVE_REPOS="$(grep -vE '^[[:space:]]*(#|$)' "$REPO_FILE" || true)"
+          [[ -n "$ACTIVE_REPOS" ]] || { echo "No active APK repositories were generated"; exit 1; }
+          if grep -E '^[[:space:]]*[^#].*(SNAPSHOT|passwall|sourceforge\\.net|/kmods/)' "$REPO_FILE"; then
+            echo "Invalid, unpublished, or ABI-unsafe repository URL found in distfeeds.list"
+            exit 1
+          fi
+          for suffix in \
+            "targets/x86/64/packages/packages.adb" \
+            "packages/x86_64/base/packages.adb" \
+            "packages/x86_64/luci/packages.adb" \
+            "packages/x86_64/packages/packages.adb" \
+            "packages/x86_64/routing/packages.adb" \
+            "packages/x86_64/telephony/packages.adb"; do
+            grep -Fqx "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION/$suffix" <<< "$ACTIVE_REPOS" || {
+              echo "Required signed stable APK feed missing: $suffix"
+              printf '%s\\n' "$ACTIVE_REPOS"
+              exit 1
+            }
+          done
+          [[ "$(printf '%s\\n' "$ACTIVE_REPOS" | wc -l)" -eq 6 ]] || {
+            echo "Unexpected number of active APK feeds (expected 6; kmods deliberately excluded)"
+            printf '%s\\n' "$ACTIVE_REPOS"
+            exit 1
+          }
+          while IFS= read -r url; do
+            [[ "$url" == "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION/"* ]] || {
+              echo "Repository does not match the pinned ImmortalWrt release: $url"
+              exit 1
+            }
+            echo "Checking APK index: $url"
+            curl --fail --location --silent --show-error --retry 3 --retry-delay 2 -o /dev/null "$url"
+          done <<< "$ACTIVE_REPOS"
+
+      - name: Preserve failure logs for diagnosis
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: HXWRT-build-failure-logs
+          path: |
+            compile.log
+            diffconfig.txt
+            source-info.txt
+            apk-repositories.txt
+            immortalwrt/.config
+            immortalwrt/logs/
+            logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Validate images and create QCOW2 copies
+        if: steps.skip.outputs.skip != 'true'
+        id: package
+        env:
+          HXWRT_VERSION: ${{ steps.version.outputs.version }}
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          OUT="immortalwrt/bin/targets/x86/64"
+          test -d "$OUT"
+          mkdir -p dist
+          shopt -s nullglob
+          images=("$OUT"/*combined*.img.gz)
+          (("${#images[@]}" > 0)) || { echo "No combined x86/64 disk images found"; exit 1; }
+          for image in "${images[@]}"; do
+            base="$(basename "$image")"
+            cp "$image" "dist/HXWRT-$HXWRT_VERSION-x86-64-$base"
+            raw="$(mktemp --suffix=.img)"
+            gzip -dc "$image" > "$raw"
+            qemu-img info "$raw"
+            qcow_base="${base%.img.gz}.qcow2"
+            qemu-img convert -p -f raw -O qcow2 -o compat=1.1 "$raw" "dist/HXWRT-$HXWRT_VERSION-x86-64-$qcow_base"
+            qemu-img check "dist/HXWRT-$HXWRT_VERSION-x86-64-$qcow_base"
+            rm -f "$raw"
+          done
+          find "$OUT" -maxdepth 1 -type f \( -name '*.manifest' -o -name 'version.buildinfo' -o -name 'feeds.buildinfo' -o -name 'config.buildinfo' \) -exec cp {} dist/ \;
+          cp source-info.txt dist/
+          cp diffconfig.txt dist/
+          cp apk-repositories.txt dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -lh dist
+          echo "count=$(find dist -maxdepth 1 -type f | wc -l)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
+        if: steps.skip.outputs.skip != 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: HXWRT-${{ steps.version.outputs.version }}-x86-64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: success() && steps.skip.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HXWRT_VERSION: ${{ steps.version.outputs.version }}
+          IMMORTALWRT_TAG: ${{ steps.version.outputs.tag }}
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="hxwrt-$HXWRT_VERSION-rebuild-20261223"
+          NOTES="$(mktemp)"
+          {
+            echo "# HXWRT $HXWRT_VERSION"
+            echo
+            echo "- Base: ImmortalWrt stable $IMMORTALWRT_TAG"
+            echo "- APK repositories: ImmortalWrt $IMMORTALWRT_VERSION stable feeds; unpublished PassWall source feeds are excluded from the device repository list."
+            echo "- Target: Generic x86/64 (PVE)"
+            echo "- Preinstalled: PassWall, PassWall zh-cn, LuCI zh-cn, Argon, TTYD"
+            echo
+            echo "The source commit, build configuration and SHA256SUMS are included in the assets."
+            echo
+            echo "## PVE"
+            echo "Use the ext4 combined QCOW2 disk image for a writable VM disk. Verify the checksum before importing."
+          } > "$NOTES"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "HXWRT $HXWRT_VERSION - Generic x86/64" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" dist/* --title "HXWRT $HXWRT_VERSION - Generic x86/64" --notes-file "$NOTES"
+          fi
+ .config || {
+            echo "Do not publish an upstream kmods feed for a custom kernel build"
+            grep '^CONFIG_BUILDBOT' .config || true
+            exit 1
+          }
+          if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config; then
+            echo "PassWall/video feed repositories must not be enabled as runtime APK feeds"
+            grep -E '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config || true
+            exit 1
+          fi
+          # Kconfig may normalize repository URLs with a trailing slash.
+          # Validate the semantic value and print all version fields on failure.
+          grep -Fxq "CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"" .config || {
+            echo "CONFIG_VERSION_NUMBER mismatch"
+            grep '^CONFIG_VERSION_NUMBER=' .config || true
+            exit 1
+          }
+          REPO_VALUE="$(awk -F'"' '/^CONFIG_VERSION_REPO=/{print $2}' .config)"
+          REPO_VALUE="${REPO_VALUE%/}"
+          EXPECTED_REPO="https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION"
+          [[ "$REPO_VALUE" == "$EXPECTED_REPO" ]] || {
+            echo "CONFIG_VERSION_REPO mismatch: expected $EXPECTED_REPO, got $REPO_VALUE"
+            grep '^CONFIG_VERSION_REPO=' .config || true
+            exit 1
+          }
+          grep -Fxq 'CONFIG_VERSION_DIST="HXWRT"' .config || {
+            echo "CONFIG_VERSION_DIST mismatch"
+            grep '^CONFIG_VERSION_DIST=' .config || true
+            exit 1
+          }
+          if grep -q 'recursive dependency detected' "$GITHUB_WORKSPACE/logs/defconfig.log" "$GITHUB_WORKSPACE/logs/defconfig-final.log"; then
+            echo "Recursive Kconfig dependency remains after feed cleanup"
+            exit 1
+          fi
+          if grep -q '^CONFIG_PACKAGE_luci-app-passwall2=y' .config; then
+            echo "PassWall2 must not be included in HXWRT"
+            exit 1
+          fi
+          grep -E '^(CONFIG_VERSION_NUMBER|CONFIG_VERSION_REPO|CONFIG_VERSION_DIST|CONFIG_TARGET_x86_64|CONFIG_SIGNED_PACKAGES|CONFIG_DOWNLOAD_CHECK_CERTIFICATE|CONFIG_PACKAGE_luci-app-passwall|CONFIG_PACKAGE_luci-i18n-passwall-zh-cn|CONFIG_PACKAGE_luci-theme-argon|CONFIG_PACKAGE_luci-app-ttyd|CONFIG_FEED_passwall_[^=]+)=' .config
+
+      - name: Download sources
+        if: steps.skip.outputs.skip != 'true'
+        working-directory: immortalwrt
+        run: |
+          set -euo pipefail
+          make download -j8 2>&1 | tee "$GITHUB_WORKSPACE/logs/download.log"
+
+      - name: Compile firmware
+        if: steps.skip.outputs.skip != 'true'
+        working-directory: immortalwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Enforce the Rust bootstrap setting at the final point before make.
+          # The feed Makefile is the recipe used by the host-compile target.
+          RUST_MAKEFILE="feeds/packages/lang/rust/Makefile"
+          if [[ -f "$RUST_MAKEFILE" ]]; then
+            python3 - "$RUST_MAKEFILE" <<'PY'
+          import pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          data = path.read_text()
+          data, count = __import__("re").subn(
+              r"--set=llvm[.]download-ci-llvm=true",
+              "--set=llvm.download-ci-llvm=false",
+              data,
+          )
+          if count:
+              path.write_text(data)
+          if "--set=llvm.download-ci-llvm=true" in data:
+              raise SystemExit("Rust CI LLVM download is still enabled")
+          if "--set=llvm.download-ci-llvm=false" not in data:
+              raise SystemExit("Rust Makefile has no verified local LLVM setting")
+          print(f"Verified Rust bootstrap setting in {path} (replaced {count} occurrence(s))")
+          PY
+          else
+            echo "Rust feed Makefile not found; checking whether Rust is selected"
+            if grep -q '^CONFIG_PACKAGE_rust=y' .config; then
+              echo "Rust is selected but its feed Makefile is missing"
+              exit 1
+            fi
+          fi
+          make -j2 V=s 2>&1 | tee "$GITHUB_WORKSPACE/compile.log"
+
+      - name: Validate generated APK repositories
+        if: steps.skip.outputs.skip != 'true'
+        env:
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          WORLD_FIX="$(find immortalwrt/build_dir -type f -path '*/etc/uci-defaults/99-hxwrt-apk-world' -print -quit)"
+          [[ -s "$WORLD_FIX" ]] || { echo "First-boot APK world repair script missing from rootfs"; exit 1; }
+          grep -q 'sed -i -E' "$WORLD_FIX" || { echo "APK world repair rule missing"; exit 1; }
+          REPO_FILE="$(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/distfeeds.list' -type f -print -quit)"
+          [[ -s "$REPO_FILE" ]] || { echo "Generated distfeeds.list not found"; exit 1; }
+          cp "$REPO_FILE" apk-repositories.txt
+          cat "$REPO_FILE"
+
+          MANIFEST="$(find immortalwrt/bin/targets/x86/64 -maxdepth 1 -type f -name '*.manifest' -print -quit)"
+          [[ -s "$MANIFEST" ]] || { echo "Firmware package manifest not found"; exit 1; }
+          for package in luci-app-passwall luci-i18n-passwall-zh-cn luci-i18n-base-zh-cn luci-theme-argon luci-app-ttyd ttyd luci-i18n-ttyd-zh-cn; do
+            grep -Eq "^$package[[:space:]]" "$MANIFEST" || { echo "Required package missing from firmware manifest: $package"; exit 1; }
+          done
+          if grep -Eq '^luci-app-passwall2[[:space:]]' "$MANIFEST"; then
+            echo "PassWall2 unexpectedly present in firmware manifest"
+            exit 1
+          fi
+
+          # Inspect every generated APK repository list, not only distfeeds.list.
+          # A firmware must never ship unsigned third-party PassWall repositories.
+          while IFS= read -r repo_file; do
+            [[ -f "$repo_file" ]] || continue
+            if grep -Eiq 'sourceforge[.]net|openwrt-passwall-build|passwall_packages|passwall_luci|passwall2' "$repo_file"; then
+              echo "Forbidden third-party PassWall repository found in generated rootfs: $repo_file"
+              cat "$repo_file"
+              exit 1
+            fi
+          done < <(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/*' -type f -print)
+          ACTIVE_REPOS="$(grep -vE '^[[:space:]]*(#|$)' "$REPO_FILE" || true)"
+          [[ -n "$ACTIVE_REPOS" ]] || { echo "No active APK repositories were generated"; exit 1; }
+          if grep -E '^[[:space:]]*[^#].*(SNAPSHOT|passwall|sourceforge\\.net)' "$REPO_FILE"; then
+            echo "Invalid or unpublished repository URL found in distfeeds.list"
+            exit 1
+          fi
+          while IFS= read -r url; do
+            [[ "$url" == "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION/"* ]] || {
+              echo "Repository does not match the pinned ImmortalWrt release: $url"
+              exit 1
+            }
+            echo "Checking APK index: $url"
+            curl --fail --location --silent --show-error --retry 3 --retry-delay 2 -o /dev/null "$url"
+          done <<< "$ACTIVE_REPOS"
+
+      - name: Preserve failure logs for diagnosis
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: HXWRT-build-failure-logs
+          path: |
+            compile.log
+            diffconfig.txt
+            source-info.txt
+            apk-repositories.txt
+            immortalwrt/.config
+            immortalwrt/logs/
+            logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Validate images and create QCOW2 copies
+        if: steps.skip.outputs.skip != 'true'
+        id: package
+        env:
+          HXWRT_VERSION: ${{ steps.version.outputs.version }}
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          OUT="immortalwrt/bin/targets/x86/64"
+          test -d "$OUT"
+          mkdir -p dist
+          shopt -s nullglob
+          images=("$OUT"/*combined*.img.gz)
+          (("${#images[@]}" > 0)) || { echo "No combined x86/64 disk images found"; exit 1; }
+          for image in "${images[@]}"; do
+            base="$(basename "$image")"
+            cp "$image" "dist/HXWRT-$HXWRT_VERSION-x86-64-$base"
+            raw="$(mktemp --suffix=.img)"
+            gzip -dc "$image" > "$raw"
+            qemu-img info "$raw"
+            qcow_base="${base%.img.gz}.qcow2"
+            qemu-img convert -p -f raw -O qcow2 -o compat=1.1 "$raw" "dist/HXWRT-$HXWRT_VERSION-x86-64-$qcow_base"
+            qemu-img check "dist/HXWRT-$HXWRT_VERSION-x86-64-$qcow_base"
+            rm -f "$raw"
+          done
+          find "$OUT" -maxdepth 1 -type f \( -name '*.manifest' -o -name 'version.buildinfo' -o -name 'feeds.buildinfo' -o -name 'config.buildinfo' \) -exec cp {} dist/ \;
+          cp source-info.txt dist/
+          cp diffconfig.txt dist/
+          cp apk-repositories.txt dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          ls -lh dist
+          echo "count=$(find dist -maxdepth 1 -type f | wc -l)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifacts
+        if: steps.skip.outputs.skip != 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: HXWRT-${{ steps.version.outputs.version }}-x86-64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: success() && steps.skip.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HXWRT_VERSION: ${{ steps.version.outputs.version }}
+          IMMORTALWRT_TAG: ${{ steps.version.outputs.tag }}
+          IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="hxwrt-$HXWRT_VERSION-rebuild-20261223"
+          NOTES="$(mktemp)"
+          {
+            echo "# HXWRT $HXWRT_VERSION"
+            echo
+            echo "- Base: ImmortalWrt stable $IMMORTALWRT_TAG"
+            echo "- APK repositories: ImmortalWrt $IMMORTALWRT_VERSION stable feeds; unpublished PassWall source feeds are excluded from the device repository list."
+            echo "- Target: Generic x86/64 (PVE)"
+            echo "- Preinstalled: PassWall, PassWall zh-cn, LuCI zh-cn, Argon, TTYD"
+            echo
+            echo "The source commit, build configuration and SHA256SUMS are included in the assets."
+            echo
+            echo "## PVE"
+            echo "Use the ext4 combined QCOW2 disk image for a writable VM disk. Verify the checksum before importing."
+          } > "$NOTES"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "HXWRT $HXWRT_VERSION - Generic x86/64" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" dist/* --title "HXWRT $HXWRT_VERSION - Generic x86/64" --notes-file "$NOTES"
+          fi
+ .config || {
+            echo "Do not publish an upstream kmods feed for a custom kernel build"
+            grep '^CONFIG_BUILDBOT' .config || true
+            exit 1
+          }
+          if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config; then
             echo "PassWall/video feed repositories must not be enabled as runtime APK feeds"
             grep -E '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config || true
             exit 1
