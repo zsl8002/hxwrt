@@ -230,8 +230,8 @@ jobs:
             exit 1
           }
           for feed in packages luci routing telephony; do
-            grep -Fxq "CONFIG_FEED_\${feed}=y" .config || {
-              echo "Required official feed is disabled: \${feed}"
+            grep -Fxq "CONFIG_FEED_${feed}=y" .config || {
+              echo "Required official feed is disabled: ${feed}"
               grep '^CONFIG_FEED_' .config || true
               exit 1
             }
