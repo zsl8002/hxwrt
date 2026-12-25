@@ -379,7 +379,13 @@ jobs:
             grep '^CONFIG_BUILDBOT' .config || true
             exit 1
           }
-          if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages)=y          grep -Fxq "CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"" .config || {
+          if grep -Eq '^CONFIG_FEED_(passwall_luci|passwall_packages)=y$' .config; then
+            echo "PassWall source feeds must not be enabled as runtime APK feeds"
+            grep -E '^CONFIG_FEED_(passwall_luci|passwall_packages|video)=' .config || true
+            exit 1
+          fi
+          # Kconfig may normalize repository URLs with a trailing slash.
+          # Validate the semantic value and print all version fields on failure.
             echo "CONFIG_VERSION_NUMBER mismatch"
             grep '^CONFIG_VERSION_NUMBER=' .config || true
             exit 1
