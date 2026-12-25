@@ -39,7 +39,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint \
             binutils bison build-essential bzip2 ccache clang cmake cpio curl \
-            device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
+            device-tree-compiler dwarves ecj fastjar flex gawk gettext gcc-multilib \
             g++-multilib git gperf haveged help2man intltool libelf-dev \
             libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
             libncurses-dev libncurses5-dev libncursesw5-dev libpython3-dev \
@@ -219,6 +219,40 @@ jobs:
           set_config_bool CONFIG_FEED_telephony y
           set_config_bool CONFIG_FEED_video n
           set_config_bool CONFIG_BUILDBOT y
+
+          # Match the ImmortalWrt 25.12.2 buildbot kernel configuration so
+          # the generated kernel vermagic resolves to its published signed
+          # ABI-specific kmods repository. These are the kernel options from
+          # the release's config.buildinfo, not a guessed ABI override.
+          for option in \
+            CONFIG_KERNEL_BPF_EVENTS \
+            CONFIG_KERNEL_BPF_STREAM_PARSER \
+            CONFIG_KERNEL_DEBUG_INFO_BTF \
+            CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES \
+            CONFIG_KERNEL_FTRACE \
+            CONFIG_KERNEL_KPROBES \
+            CONFIG_KERNEL_KPROBE_EVENTS \
+            CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH \
+            CONFIG_KERNEL_NETKIT \
+            CONFIG_KERNEL_PERF_EVENTS \
+            CONFIG_KERNEL_XDP_SOCKETS; do
+            set_config_bool "$option" y
+          done
+          set_config_bool CONFIG_DWARVES y
+          set_config_str CONFIG_KERNEL_BUILD_USER buildbot
+          set_config_str CONFIG_KERNEL_BUILD_DOMAIN buildbot.infra.immortalwrt.org
+
+          # Include the official attended-sysupgrade client stack.
+          for package in \
+            CONFIG_PACKAGE_attendedsysupgrade-common \
+            CONFIG_PACKAGE_luci-app-attendedsysupgrade \
+            CONFIG_PACKAGE_luci-i18n-attendedsysupgrade-zh-cn \
+            CONFIG_PACKAGE_owut \
+            CONFIG_PACKAGE_rpcd-mod-rpcsys \
+            CONFIG_PACKAGE_ucode-mod-uclient; do
+            set_config_bool "$package" y
+          done
+
           make defconfig 2>&1 | tee "$GITHUB_WORKSPACE/logs/defconfig-final.log"
 
           ./scripts/diffconfig.sh > "$GITHUB_WORKSPACE/diffconfig.txt"
@@ -236,6 +270,24 @@ jobs:
             CONFIG_PACKAGE_luci-app-ttyd=y
             CONFIG_PACKAGE_ttyd=y
             CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+            CONFIG_PACKAGE_attendedsysupgrade-common=y
+            CONFIG_PACKAGE_luci-app-attendedsysupgrade=y
+            CONFIG_PACKAGE_luci-i18n-attendedsysupgrade-zh-cn=y
+            CONFIG_PACKAGE_owut=y
+            CONFIG_PACKAGE_rpcd-mod-rpcsys=y
+            CONFIG_PACKAGE_ucode-mod-uclient=y
+            CONFIG_KERNEL_BPF_EVENTS=y
+            CONFIG_KERNEL_BPF_STREAM_PARSER=y
+            CONFIG_KERNEL_DEBUG_INFO_BTF=y
+            CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y
+            CONFIG_KERNEL_FTRACE=y
+            CONFIG_KERNEL_KPROBES=y
+            CONFIG_KERNEL_KPROBE_EVENTS=y
+            CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH=y
+            CONFIG_KERNEL_NETKIT=y
+            CONFIG_KERNEL_PERF_EVENTS=y
+            CONFIG_KERNEL_XDP_SOCKETS=y
+            CONFIG_DWARVES=y
           )
           for item in "${required[@]}"; do
             grep -Fxq "$item" .config || { echo "Required config missing after defconfig: $item"; exit 1; }
@@ -351,7 +403,7 @@ jobs:
 
           MANIFEST="$(find immortalwrt/bin/targets/x86/64 -maxdepth 1 -type f -name '*.manifest' -print -quit)"
           [[ -s "$MANIFEST" ]] || { echo "Firmware package manifest not found"; exit 1; }
-          for package in luci-app-passwall luci-i18n-passwall-zh-cn luci-i18n-base-zh-cn luci-theme-argon luci-app-ttyd ttyd luci-i18n-ttyd-zh-cn; do
+          for package in luci-app-passwall luci-i18n-passwall-zh-cn luci-i18n-base-zh-cn luci-theme-argon luci-app-ttyd ttyd luci-i18n-ttyd-zh-cn attendedsysupgrade-common luci-app-attendedsysupgrade luci-i18n-attendedsysupgrade-zh-cn owut rpcd-mod-rpcsys ucode-mod-uclient; do
             grep -Eq "^$package[[:space:]]" "$MANIFEST" || { echo "Required package missing from firmware manifest: $package"; exit 1; }
           done
           if grep -Eq '^luci-app-passwall2[[:space:]]' "$MANIFEST"; then
@@ -504,7 +556,7 @@ jobs:
             echo "- Base: ImmortalWrt stable $IMMORTALWRT_TAG"
             echo "- APK repositories: ImmortalWrt $IMMORTALWRT_VERSION signed stable feeds, including the kernel-ABI-specific kmods feed; unpublished PassWall source feeds are excluded from the device repository list."
             echo "- Target: Generic x86/64 (PVE)"
-            echo "- Preinstalled: PassWall, PassWall zh-cn, LuCI zh-cn, Argon, TTYD"
+            echo "- Preinstalled: PassWall, PassWall zh-cn, LuCI zh-cn, Argon, TTYD, Attended Sysupgrade, owut"
             echo
             echo "The source commit, build configuration and SHA256SUMS are included in the assets."
             echo
