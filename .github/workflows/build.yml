@@ -198,8 +198,9 @@ jobs:
 
           # Per-feed repositories are required: otherwise base-files emits only
           # the target packages index, omitting base/LuCI/packages/routing/telephony.
-          # Do not publish an upstream kmods feed for this custom kernel build:
-          # its vermagic cannot be assumed to match the official binary kernel.
+          # Enable the stable release's signed kmods feed. Its generated URL is
+          # kernel-ABI-specific; validation below fails closed if the exact feed
+          # for this build is not published by the pinned ImmortalWrt release.
           sed -i '/^CONFIG_FEED_\(passwall_luci\|passwall_packages\|video\)=/d' .config
           set_config_bool() {
             local key="$1" value="$2"
@@ -217,7 +218,7 @@ jobs:
           set_config_bool CONFIG_FEED_routing y
           set_config_bool CONFIG_FEED_telephony y
           set_config_bool CONFIG_FEED_video n
-          set_config_bool CONFIG_BUILDBOT n
+          set_config_bool CONFIG_BUILDBOT y
           make defconfig 2>&1 | tee "$GITHUB_WORKSPACE/logs/defconfig-final.log"
 
           ./scripts/diffconfig.sh > "$GITHUB_WORKSPACE/diffconfig.txt"
@@ -251,8 +252,8 @@ jobs:
               exit 1
             }
           done
-          grep -Eq '^# CONFIG_BUILDBOT is not set$' .config || {
-            echo "Do not publish an upstream kmods feed for a custom kernel build"
+          grep -Fxq 'CONFIG_BUILDBOT=y' .config || {
+            echo "ABI-specific kmods repository generation must be enabled"
             grep '^CONFIG_BUILDBOT' .config || true
             exit 1
           }
@@ -370,8 +371,8 @@ jobs:
           done < <(find immortalwrt/build_dir -path '*/ipkg-x86_64/base-files/etc/apk/repositories.d/*' -type f -print)
           ACTIVE_REPOS="$(grep -vE '^[[:space:]]*(#|$)' "$REPO_FILE" || true)"
           [[ -n "$ACTIVE_REPOS" ]] || { echo "No active APK repositories were generated"; exit 1; }
-          if grep -E '^[[:space:]]*[^#].*(SNAPSHOT|passwall|sourceforge[.]net|/kmods/)' "$REPO_FILE"; then
-            echo "Invalid, unpublished, or ABI-unsafe repository URL found in distfeeds.list"
+          if grep -E '^[[:space:]]*[^#].*(SNAPSHOT|passwall|sourceforge[.]net)' "$REPO_FILE"; then
+            echo "Invalid or unpublished repository URL found in distfeeds.list"
             exit 1
           fi
           for suffix in \
@@ -387,11 +388,18 @@ jobs:
               exit 1
             }
           done
-          [[ "$(printf '%s\n' "$ACTIVE_REPOS" | wc -l)" -eq 6 ]] || {
-            echo "Unexpected number of active APK feeds (expected 6; kmods deliberately excluded)"
+          [[ "$(printf '%s\n' "$ACTIVE_REPOS" | wc -l)" -eq 7 ]] || {
+            echo "Unexpected number of active APK feeds (expected 6 stable feeds plus ABI-specific kmods)"
             printf '%s\n' "$ACTIVE_REPOS"
             exit 1
           }
+          KMODS_URL="$(grep -E '^https://downloads[.]immortalwrt[.]org/releases/.*/targets/x86/64/kmods/[^/]+/packages[.]adb$' <<< "$ACTIVE_REPOS" || true)"
+          [[ -n "$KMODS_URL" && "$(printf '%s\n' "$KMODS_URL" | wc -l)" -eq 1 ]] || {
+            echo "Missing or ambiguous ABI-specific signed kmods repository"
+            printf '%s\n' "$ACTIVE_REPOS"
+            exit 1
+          }
+          echo "Verified ABI-specific kmods repository: $KMODS_URL"
           while IFS= read -r url; do
             [[ "$url" == "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION/"* ]] || {
               echo "Repository does not match the pinned ImmortalWrt release: $url"
@@ -474,7 +482,7 @@ jobs:
             echo "# HXWRT $HXWRT_VERSION"
             echo
             echo "- Base: ImmortalWrt stable $IMMORTALWRT_TAG"
-            echo "- APK repositories: ImmortalWrt $IMMORTALWRT_VERSION stable feeds; unpublished PassWall source feeds are excluded from the device repository list."
+            echo "- APK repositories: ImmortalWrt $IMMORTALWRT_VERSION signed stable feeds, including the kernel-ABI-specific kmods feed; unpublished PassWall source feeds are excluded from the device repository list."
             echo "- Target: Generic x86/64 (PVE)"
             echo "- Preinstalled: PassWall, PassWall zh-cn, LuCI zh-cn, Argon, TTYD"
             echo
