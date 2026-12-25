@@ -71,7 +71,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="hxwrt-${{ steps.version.outputs.version }}-rebuild-20261223"
           # Always rebuild on schedule: feed package revisions can advance
           # while the ImmortalWrt stable tag remains unchanged.
           echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -449,7 +448,7 @@ jobs:
           MANIFEST="$(find immortalwrt/bin/targets/x86/64 -maxdepth 1 -type f -name '*.manifest' -print -quit)"
           [[ -s "$MANIFEST" ]] || { echo "Firmware package manifest not found"; exit 1; }
           for package in luci-app-passwall luci-i18n-passwall-zh-cn luci-i18n-base-zh-cn luci-theme-argon luci-app-ttyd ttyd luci-i18n-ttyd-zh-cn attendedsysupgrade-common luci-app-attendedsysupgrade luci-i18n-attendedsysupgrade-zh-cn owut rpcd-mod-rpcsys ucode-mod-uclient; do
-            grep -Eq "^$package[[:space:]]" "$MANIFEST" || { echo "Required package missing from firmware manifest: $package"; exit 1; }
+            grep -Eq "^${package}[[:space:]]" "$MANIFEST" || { echo "Required package missing from firmware manifest: $package"; exit 1; }
           done
           if grep -Eq '^luci-app-passwall2[[:space:]]' "$MANIFEST"; then
             echo "PassWall2 unexpectedly present in firmware manifest"
@@ -589,7 +588,7 @@ jobs:
           cp source-info.txt dist/
           cp diffconfig.txt dist/
           cp apk-repositories.txt dist/
-          (cd dist && sha256sum * > SHA256SUMS)
+          (cd dist && sha256sum ./* > SHA256SUMS)
           ls -lh dist
           echo "count=$(find dist -maxdepth 1 -type f | wc -l)" >> "$GITHUB_OUTPUT"
 
