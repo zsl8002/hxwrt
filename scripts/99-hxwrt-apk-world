@@ -1,16 +1,43 @@
 #!/bin/sh
-# HXWRT: keep base-files upgradeable from the matching signed stable feed.
-# Do not remove version constraints from kernel or ABI-coupled packages.
+# HXWRT first-boot repair:
+# 1. Keep base-files upgradeable from the matching signed stable feed.
+# 2. Remove stale, unsigned third-party PassWall APK feed entries.
+# Never disable APK signature verification and never remove kernel/ABI pins.
+
 WORLD="/etc/apk/world"
+REPO_DIR="/etc/apk/repositories.d"
 
-[ -f "$WORLD" ] || exit 0
+if [ -f "$WORLD" ]; then
+	# Do not remove version constraints from kernel or ABI-coupled packages.
+	sed -i -E 's/^base-files=[^[:space:]]+$/base-files/' "$WORLD"
 
-sed -i -E 's/^base-files=[^[:space:]]+$/base-files/' "$WORLD"
+	if grep -q '^base-files=' "$WORLD"; then
+		logger -t hxwrt-apk-world "Failed to remove stale base-files version pin"
+		exit 1
+	fi
+	logger -t hxwrt-apk-world "Verified base-files is not version-pinned"
+fi
 
-if grep -q '^base-files=' "$WORLD"; then
-	logger -t hxwrt-apk-world "Failed to remove stale base-files version pin"
+# PassWall is compiled into HXWRT from source feeds. Those source feeds must
+# not become runtime APK repositories: they are unsigned and not required for
+# installing/upgrading the prebuilt PassWall packages. Remove only the known
+# obsolete Openwrt-Passwall-Build repository URLs; retain all signed official
+# ImmortalWrt feeds and all unrelated third-party feeds.
+if [ -d "$REPO_DIR" ]; then
+	for repo_file in "$REPO_DIR"/*.list; do
+		[ -f "$repo_file" ] || continue
+		if grep -Eq 'sourceforge[.]net/projects/openwrt-passwall-build|/passwall_(packages|luci)/|/passwall2/' "$repo_file"; then
+			sed -i -E '/sourceforge[.]net\/projects\/openwrt-passwall-build|\/passwall_(packages|luci)\/|\/passwall2\//d' "$repo_file"
+			logger -t hxwrt-apk-world "Removed obsolete unsigned PassWall APK feed entries from $repo_file"
+		fi
+	done
+fi
+
+# Fail closed if one of the known unsigned PassWall feeds remains.
+if [ -d "$REPO_DIR" ] && grep -ERq 'sourceforge[.]net/projects/openwrt-passwall-build|/passwall_(packages|luci)/|/passwall2/' "$REPO_DIR"/*.list 2>/dev/null; then
+	logger -t hxwrt-apk-world "Unsigned PassWall APK feed entry remains after cleanup"
 	exit 1
 fi
 
-logger -t hxwrt-apk-world "Removed stale base-files version pin"
+logger -t hxwrt-apk-world "HXWRT APK repository cleanup completed; signature verification remains enabled"
 exit 0
