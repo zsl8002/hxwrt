@@ -386,6 +386,7 @@ jobs:
           fi
           # Kconfig may normalize repository URLs with a trailing slash.
           # Validate the semantic value and print all version fields on failure.
+          grep -Fxq "CONFIG_VERSION_NUMBER=\"$HXWRT_VERSION\"" .config || {
             echo "CONFIG_VERSION_NUMBER mismatch"
             grep '^CONFIG_VERSION_NUMBER=' .config || true
             exit 1
