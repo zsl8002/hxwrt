@@ -292,7 +292,7 @@ jobs:
           ./scripts/diffconfig.sh > "$GITHUB_WORKSPACE/diffconfig.txt"
           required=(
             CONFIG_TARGET_x86_64=y
-            CONFIG_TARGET_x86_64_DEVICE_generic=y
+            CONFIG_TARGET_DEVICE_x86_64_DEVICE_generic=y
             CONFIG_IMAGEOPT=y
             CONFIG_VERSIONOPT=y
             CONFIG_SIGNED_PACKAGES=y
