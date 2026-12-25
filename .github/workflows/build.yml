@@ -486,26 +486,44 @@ jobs:
             exit 1
           }
           echo "Verified ABI-specific kmods repository: $KMODS_URL"
-          KMODS_INDEX_JSON="${KMODS_URL%packages.adb}index.json"
-          curl --fail --location --silent --show-error --retry 3 --retry-delay 2 \
-            "$KMODS_INDEX_JSON" -o "$GITHUB_WORKSPACE/kmods-index.json"
-          python3 - "$GITHUB_WORKSPACE/kmods-index.json" <<'PY'
-          import json, pathlib, sys
-          data = json.loads(pathlib.Path(sys.argv[1]).read_text())
-          packages = data.get("packages", {})
-          required = (
-              "kmod-ipt-core",
-              "kmod-nft-compat",
-              "kmod-ipt-fullconenat",
-              "kmod-ipt-conntrack",
-              "kmod-ipt-nat",
-          )
-          missing = [name for name in required if name not in packages]
-          if missing:
-              raise SystemExit("Required kmods missing from ABI-matched repository: " + ", ".join(missing))
-          for name in required:
-              print(f"Verified kmods package: {name} {packages[name]}")
-          PY
+          # Validate the signed APK index with the same APK client and
+          # trusted repository keys that the firmware will ship. The .adb
+          # repository format has no index.json sidecar.
+          APK_BIN="$(find immortalwrt/staging_dir -type f -path '*/host/bin/apk' -perm -u+x -print -quit)"
+          [[ -x "$APK_BIN" ]] || {
+            echo "Host APK client not found after firmware compilation"
+            find immortalwrt/staging_dir -type f -name apk -print || true
+            exit 1
+          }
+          ROOTFS_BASE="${WORLD_FIX%/etc/uci-defaults/99-hxwrt-apk-world}"
+          KEYS_DIR="$ROOTFS_BASE/etc/apk/keys"
+          [[ -d "$KEYS_DIR" ]] || {
+            echo "Firmware APK trusted-key directory missing: $KEYS_DIR"
+            find immortalwrt/build_dir -type d -path '*/etc/apk/keys' -print || true
+            exit 1
+          }
+          printf '%s\\n' "$KMODS_URL" > "$GITHUB_WORKSPACE/kmods-repository.list"
+          APK_CACHE="$RUNNER_TEMP/hxwrt-apk-cache"
+          mkdir -p "$APK_CACHE"
+          echo "Updating ABI-matched kmods index with signature verification"
+          "$APK_BIN" --arch x86_64 --keys-dir "$KEYS_DIR" \\
+            --repositories-file "$GITHUB_WORKSPACE/kmods-repository.list" \\
+            --cache-dir "$APK_CACHE" --cache-max-age 0 update
+          for package in \\
+            kmod-ipt-core \\
+            kmod-nft-compat \\
+            kmod-ipt-fullconenat \\
+            kmod-ipt-conntrack \\
+            kmod-ipt-nat; do
+            result="$("$APK_BIN" --arch x86_64 --keys-dir "$KEYS_DIR" \\
+              --repositories-file "$GITHUB_WORKSPACE/kmods-repository.list" \\
+              --cache-dir "$APK_CACHE" search -x "$package")"
+            [[ -n "$result" ]] || {
+              echo "Required package missing from signed ABI-matched kmods feed: $package"
+              exit 1
+            }
+            printf 'Verified signed kmod package: %s\\n%s\\n' "$package" "$result"
+          done
           while IFS= read -r url; do
             [[ "$url" == "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION/"* ]] || {
               echo "Repository does not match the pinned ImmortalWrt release: $url"
