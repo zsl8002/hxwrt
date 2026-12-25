@@ -502,27 +502,27 @@ jobs:
             find immortalwrt/build_dir -type d -path '*/etc/apk/keys' -print || true
             exit 1
           }
-          printf '%s\\n' "$KMODS_URL" > "$GITHUB_WORKSPACE/kmods-repository.list"
+          printf '%s\n' "$KMODS_URL" > "$GITHUB_WORKSPACE/kmods-repository.list"
           APK_CACHE="$RUNNER_TEMP/hxwrt-apk-cache"
           mkdir -p "$APK_CACHE"
           echo "Updating ABI-matched kmods index with signature verification"
-          "$APK_BIN" --arch x86_64 --keys-dir "$KEYS_DIR" \\
-            --repositories-file "$GITHUB_WORKSPACE/kmods-repository.list" \\
+          "$APK_BIN" --arch x86_64 --keys-dir "$KEYS_DIR" \
+            --repositories-file "$GITHUB_WORKSPACE/kmods-repository.list" \
             --cache-dir "$APK_CACHE" --cache-max-age 0 update
-          for package in \\
-            kmod-ipt-core \\
-            kmod-nft-compat \\
-            kmod-ipt-fullconenat \\
-            kmod-ipt-conntrack \\
+          for package in \
+            kmod-ipt-core \
+            kmod-nft-compat \
+            kmod-ipt-fullconenat \
+            kmod-ipt-conntrack \
             kmod-ipt-nat; do
-            result="$("$APK_BIN" --arch x86_64 --keys-dir "$KEYS_DIR" \\
-              --repositories-file "$GITHUB_WORKSPACE/kmods-repository.list" \\
+            result="$("$APK_BIN" --arch x86_64 --keys-dir "$KEYS_DIR" \
+              --repositories-file "$GITHUB_WORKSPACE/kmods-repository.list" \
               --cache-dir "$APK_CACHE" search -x "$package")"
             [[ -n "$result" ]] || {
               echo "Required package missing from signed ABI-matched kmods feed: $package"
               exit 1
             }
-            printf 'Verified signed kmod package: %s\\n%s\\n' "$package" "$result"
+            printf 'Verified signed kmod package: %s\n%s\n' "$package" "$result"
           done
           while IFS= read -r url; do
             [[ "$url" == "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION/"* ]] || {
