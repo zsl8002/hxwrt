@@ -178,8 +178,8 @@ jobs:
           python3 - "$GITHUB_WORKSPACE/official-buildbot.config" "$GITHUB_WORKSPACE/hxwrt.config" .config <<'PY'
           import pathlib, re, sys
           official_path, custom_path, output_path = map(pathlib.Path, sys.argv[1:])
-          pattern = re.compile(r"^(CONFIG_[A-Za-z0-9_]+)=(.*)$")
-          unset = re.compile(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$")
+          pattern = re.compile(r"^(CONFIG_[A-Za-z0-9_-]+)=(.*)$")
+          unset = re.compile(r"^# (CONFIG_[A-Za-z0-9_-]+) is not set$")
           merged = {}
           order = []
           def read_config(path):
@@ -198,8 +198,13 @@ jobs:
                   if key not in merged:
                       order.append(key)
                   merged[key] = line
+          custom_values = read_config(custom_path)
+          required = {"CONFIG_PACKAGE_luci-app-passwall", "CONFIG_PACKAGE_luci-theme-argon", "CONFIG_PACKAGE_luci-app-ttyd", "CONFIG_PACKAGE_luci-i18n-base-zh-cn"}
+          missing = sorted(required - {key for key, _ in custom_values})
+          if missing:
+              raise SystemExit("Custom config parser did not read required hyphenated symbols: " + ", ".join(missing))
           output_path.write_text("\n".join(merged[key] for key in order) + "\n")
-          print(f"Merged {len(read_config(official_path))} upstream Buildbot settings and {len(read_config(custom_path))} HXWRT settings")
+          print(f"Merged {len(read_config(official_path))} upstream Buildbot settings and {len(custom_values)} HXWRT settings")
           PY
           # Install a first-boot fix for the stale base-files APK world pin.
           # Keep ABI-sensitive kernel/module constraints untouched.
