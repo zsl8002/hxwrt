@@ -174,7 +174,41 @@ jobs:
             grep -nF -- "--set=llvm.download-ci-llvm=false" "$rust_makefile"
           done
 
-          cp "$GITHUB_WORKSPACE/config/x86_64.config" .config
+          # Start from the exact upstream release Buildbot configuration. The
+          # ABI-specific kmods URL is derived from kernel build options; setting
+          # a handful of guessed symbols is insufficient (some are dropped by
+          # Kconfig unless the full Buildbot prerequisites are present).
+          curl --fail --location --silent --show-error --retry 3 --retry-delay 2 \
+            "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION/targets/x86/64/config.buildinfo" \
+            -o "$GITHUB_WORKSPACE/official-buildbot.config"
+          test -s "$GITHUB_WORKSPACE/official-buildbot.config"
+          cp "$GITHUB_WORKSPACE/config/x86_64.config" "$GITHUB_WORKSPACE/hxwrt.config"
+          python3 - "$GITHUB_WORKSPACE/official-buildbot.config" "$GITHUB_WORKSPACE/hxwrt.config" .config <<'PY'
+          import pathlib, re, sys
+          official_path, custom_path, output_path = map(pathlib.Path, sys.argv[1:])
+          pattern = re.compile(r"^(CONFIG_[A-Za-z0-9_]+)=(.*)$")
+          unset = re.compile(r"^# (CONFIG_[A-Za-z0-9_]+) is not set$")
+          merged = {}
+          order = []
+          def read_config(path):
+              values = []
+              for line in path.read_text().splitlines():
+                  match = pattern.match(line)
+                  if match:
+                      values.append((match.group(1), line))
+                      continue
+                  match = unset.match(line)
+                  if match:
+                      values.append((match.group(1), line))
+              return values
+          for source in (official_path, custom_path):
+              for key, line in read_config(source):
+                  if key not in merged:
+                      order.append(key)
+                  merged[key] = line
+          output_path.write_text("\\n".join(merged[key] for key in order) + "\\n")
+          print(f"Merged {len(read_config(official_path))} upstream Buildbot settings and {len(read_config(custom_path))} HXWRT settings")
+          PY
           # Install a first-boot fix for the stale base-files APK world pin.
           # Keep ABI-sensitive kernel/module constraints untouched.
           mkdir -p files/etc/uci-defaults
