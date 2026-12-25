@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: hxwrt-build
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -72,12 +72,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="hxwrt-${{ steps.version.outputs.version }}-rebuild-20261223"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "$TAG already exists; scheduled build skipped."
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Always rebuild on schedule: feed package revisions can advance
+          # while the ImmortalWrt stable tag remains unchanged.
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "Scheduled refresh build enabled; package feeds will be updated."
 
       - name: Clone ImmortalWrt stable source
         if: steps.skip.outputs.skip != 'true'
@@ -114,10 +112,25 @@ jobs:
               echo "Pruned unrelated recursive-Kconfig package: $package"
             done < <(find feeds -type f -path "*/$package/Makefile" -print0)
           done
-          ./scripts/feeds install -a -p packages 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install-packages.log"
-          ./scripts/feeds install -a -p luci 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install-luci.log"
+          # Install every package recipe from the refreshed official feeds so
+          # every selected firmware package resolves to the newest feed revision.
+          # The firmware still contains only packages selected by .config and
+          # their dependencies; this does not install every package in the feeds.
+          for feed in packages luci routing telephony; do
+            ./scripts/feeds install -a -p "$feed" 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install-$feed.log"
+          done
           ./scripts/feeds install -a -p passwall_packages 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install-passwall-packages.log"
           ./scripts/feeds install -a -p passwall_luci 2>&1 | tee "$GITHUB_WORKSPACE/logs/feeds-install-passwall-luci.log"
+
+          {
+            echo
+            echo "Feed source revisions:"
+            for feed in packages luci routing telephony passwall_packages passwall_luci; do
+              if [[ -d "feeds/$feed/.git" ]]; then
+                printf '%s %s\n' "$feed" "$(git -C "feeds/$feed" rev-parse HEAD)"
+              fi
+            done
+          } | tee -a "$GITHUB_WORKSPACE/source-info.txt"
 
           ./scripts/feeds uninstall luci-app-passwall 2>&1 | tee "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
           ./scripts/feeds install -p passwall_luci luci-app-passwall 2>&1 | tee -a "$GITHUB_WORKSPACE/logs/passwall-feed-override.log"
