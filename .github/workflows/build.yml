@@ -206,7 +206,7 @@ jobs:
                   if key not in merged:
                       order.append(key)
                   merged[key] = line
-          output_path.write_text("\\n".join(merged[key] for key in order) + "\\n")
+          output_path.write_text("\n".join(merged[key] for key in order) + "\n")
           print(f"Merged {len(read_config(official_path))} upstream Buildbot settings and {len(read_config(custom_path))} HXWRT settings")
           PY
           # Install a first-boot fix for the stale base-files APK world pin.
