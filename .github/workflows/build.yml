@@ -49,6 +49,17 @@ jobs:
             swig time uglifyjs unzip upx-ucl uuid-dev wget xmlto xxd zlib1g-dev \
             jq zstd
 
+          # ImmortalWrt's prereq check calls the mkisofs command. Some Ubuntu
+          # runner images ship genisoimage without the legacy mkisofs alias.
+          GENISOIMAGE_BIN="$(command -v genisoimage)"
+          if [ -z "$GENISOIMAGE_BIN" ]; then
+            echo "::error::genisoimage was not installed"
+            exit 1
+          fi
+          sudo ln -sf "$GENISOIMAGE_BIN" /usr/local/bin/mkisofs
+          command -v mkisofs
+          mkisofs --version
+
       - name: Detect latest ImmortalWrt stable release
         id: version
         shell: bash
