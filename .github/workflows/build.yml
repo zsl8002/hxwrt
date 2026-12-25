@@ -400,6 +400,26 @@ jobs:
             exit 1
           }
           echo "Verified ABI-specific kmods repository: $KMODS_URL"
+          KMODS_INDEX_JSON="${KMODS_URL%packages.adb}index.json"
+          curl --fail --location --silent --show-error --retry 3 --retry-delay 2 \
+            "$KMODS_INDEX_JSON" -o "$GITHUB_WORKSPACE/kmods-index.json"
+          python3 - "$GITHUB_WORKSPACE/kmods-index.json" <<'PY'
+          import json, pathlib, sys
+          data = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          packages = data.get("packages", {})
+          required = (
+              "kmod-ipt-core",
+              "kmod-nft-compat",
+              "kmod-ipt-fullconenat",
+              "kmod-ipt-conntrack",
+              "kmod-ipt-nat",
+          )
+          missing = [name for name in required if name not in packages]
+          if missing:
+              raise SystemExit("Required kmods missing from ABI-matched repository: " + ", ".join(missing))
+          for name in required:
+              print(f"Verified kmods package: {name} {packages[name]}")
+          PY
           while IFS= read -r url; do
             [[ "$url" == "https://downloads.immortalwrt.org/releases/$IMMORTALWRT_VERSION/"* ]] || {
               echo "Repository does not match the pinned ImmortalWrt release: $url"
