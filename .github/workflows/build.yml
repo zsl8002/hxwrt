@@ -488,20 +488,8 @@ jobs:
               exit 1
             fi
           fi
-          # Rust's bootstrap sanity checks invoke the target compiler by its
-          # bare triplet name. OpenWrt's host-build PATH omits the toolchain
-          # bin directory, so Rust fails even though the cross compiler exists.
-          CROSS_GCC="$(find staging_dir/toolchain-* -type f -name '*-openwrt-linux-musl-gcc' -perm -u+x -print -quit)"
-          [[ -n "$CROSS_GCC" ]] || {
-            echo "OpenWrt target cross-compiler was not produced by the toolchain build"
-            find staging_dir -type f -name '*-openwrt-linux-musl-gcc' -print || true
-            exit 1
-          }
-          TOOLCHAIN_BIN="$(dirname "$CROSS_GCC")"
-          CROSS_GCC_NAME="$(basename "$CROSS_GCC")"
-          export PATH="$TOOLCHAIN_BIN:$PATH"
-          command -v "$CROSS_GCC_NAME"
-          "$CROSS_GCC" --version | head -n 1
+          # Let OpenWrt build the target toolchain in dependency order.
+          # Rust Host/Compile receives TOOLCHAIN_DIR/bin via its Makefile patch above.
           make -j2 V=s 2>&1 | tee "$GITHUB_WORKSPACE/compile.log"
 
       # Save immediately after the expensive compile, before any validation,
