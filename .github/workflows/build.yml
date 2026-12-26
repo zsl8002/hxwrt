@@ -525,7 +525,7 @@ jobs:
           # restrict discovery to regular files or the validator misses it.
           APK_BIN="immortalwrt/staging_dir/host/bin/apk"
           if [[ ! -x "$APK_BIN" ]]; then
-            APK_BIN="$(find immortalwrt/staging_dir -path '*/host/bin/apk' \\( -type f -o -type l \\) -perm -u+x -print -quit)"
+            APK_BIN="$(find immortalwrt/staging_dir -path '*/host/bin/apk' \( -type f -o -type l \) -perm -u+x -print -quit)"
           fi
           [[ -x "$APK_BIN" ]] || {
             echo "Host APK client not found after firmware compilation"
