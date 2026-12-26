@@ -515,10 +515,15 @@ jobs:
           # Validate the signed APK index with the same APK client and
           # trusted repository keys that the firmware will ship. The .adb
           # repository format has no index.json sidecar.
-          APK_BIN="$(find immortalwrt/staging_dir -type f -path '*/host/bin/apk' -perm -u+x -print -quit)"
+          # The host APK launcher may be a symlink to .apk.bin. Do not
+          # restrict discovery to regular files or the validator misses it.
+          APK_BIN="immortalwrt/staging_dir/host/bin/apk"
+          if [[ ! -x "$APK_BIN" ]]; then
+            APK_BIN="$(find immortalwrt/staging_dir -path '*/host/bin/apk' \\( -type f -o -type l \\) -perm -u+x -print -quit)"
+          fi
           [[ -x "$APK_BIN" ]] || {
             echo "Host APK client not found after firmware compilation"
-            find immortalwrt/staging_dir -type f -name apk -print || true
+            find immortalwrt/staging_dir \( -type f -o -type l \) -name apk -print || true
             exit 1
           }
           ROOTFS_BASE="${WORLD_FIX%/etc/uci-defaults/99-hxwrt-apk-world}"
