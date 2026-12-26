@@ -670,7 +670,7 @@ jobs:
           IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          TAG="hxwrt-$HXWRT_VERSION-rebuild-20261223"
+          TAG="hxwrt-$HXWRT_VERSION-rebuild-20261226"
           NOTES="$(mktemp)"
           {
             echo "# HXWRT $HXWRT_VERSION"
