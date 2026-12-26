@@ -409,7 +409,7 @@ jobs:
       # first-boot/package scripts; any material firmware input change misses it.
       - name: Restore compatible OpenWrt build cache
         id: build-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             immortalwrt/dl
@@ -462,6 +462,21 @@ jobs:
             fi
           fi
           make -j2 V=s 2>&1 | tee "$GITHUB_WORKSPACE/compile.log"
+
+      # Save immediately after the expensive compile, before any validation,
+      # image conversion or publishing step can fail.
+      - name: Save completed firmware build cache
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            immortalwrt/dl
+            immortalwrt/build_dir
+            immortalwrt/staging_dir
+            immortalwrt/toolchain
+            immortalwrt/bin
+            ~/.ccache
+          key: ${{ runner.os }}-hxwrt-${{ steps.version.outputs.version }}-${{ hashFiles('immortalwrt/.config', 'source-info.txt', 'config/**', 'scripts/**') }}
 
       - name: Validate generated APK repositories
         if: steps.skip.outputs.skip != 'true'
