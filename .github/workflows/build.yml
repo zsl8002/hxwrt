@@ -404,6 +404,22 @@ jobs:
           fi
           grep -E '^(CONFIG_VERSION_NUMBER|CONFIG_VERSION_REPO|CONFIG_VERSION_DIST|CONFIG_TARGET_x86_64|CONFIG_SIGNED_PACKAGES|CONFIG_DOWNLOAD_CHECK_CERTIFICATE|CONFIG_PACKAGE_luci-app-passwall|CONFIG_PACKAGE_luci-i18n-passwall-zh-cn|CONFIG_PACKAGE_luci-theme-argon|CONFIG_PACKAGE_luci-app-ttyd|CONFIG_FEED_passwall_[^=]+)=' .config
 
+      # Reuse the exact build tree when only validation, packaging or release
+      # workflow code changes. The key fingerprints the source + feeds + config +
+      # first-boot/package scripts; any material firmware input change misses it.
+      - name: Restore compatible OpenWrt build cache
+        id: build-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            immortalwrt/dl
+            immortalwrt/build_dir
+            immortalwrt/staging_dir
+            immortalwrt/toolchain
+            immortalwrt/bin
+            ~/.ccache
+          key: ${{ runner.os }}-hxwrt-${{ steps.version.outputs.version }}-${{ hashFiles('immortalwrt/.config', 'source-info.txt', 'config/**', 'scripts/**') }}
+
       - name: Download sources
         if: steps.skip.outputs.skip != 'true'
         working-directory: immortalwrt
@@ -453,6 +469,8 @@ jobs:
           IMMORTALWRT_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          exec > >(tee -a "$GITHUB_WORKSPACE/logs/apk-validation.log") 2>&1
           WORLD_FIX="$(find immortalwrt/build_dir immortalwrt/staging_dir -type f -path '*/etc/uci-defaults/99-hxwrt-apk-world' -print -quit)"
           if [[ -z "$WORLD_FIX" ]]; then
             echo "First-boot APK world repair script was not staged into a root filesystem"
