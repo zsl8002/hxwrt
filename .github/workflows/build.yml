@@ -171,8 +171,8 @@ jobs:
           import pathlib, sys
           path = pathlib.Path(sys.argv[1])
           data = path.read_text()
-          needle = "define Host/Compile\\n"
-          addition = 'define Host/Compile\\n\\tPATH="$(TOOLCHAIN_DIR)/bin:$(PATH)" \\\\n'
+          needle = "define Host/Compile" + chr(10)
+          addition = needle + '	PATH="$(TOOLCHAIN_DIR)/bin:$(PATH)" ' + chr(92) + chr(10)
           if addition not in data:
               if needle not in data:
                   raise SystemExit(f"Rust Host/Compile block not found: {path}")
@@ -470,8 +470,8 @@ jobs:
               raise SystemExit("Rust CI LLVM download is still enabled")
           if "--set=llvm.download-ci-llvm=false" not in data:
               raise SystemExit("Rust Makefile has no verified local LLVM setting")
-          needle = "define Host/Compile\\n"
-          addition = 'define Host/Compile\\n\\tPATH="$(TOOLCHAIN_DIR)/bin:$(PATH)" \\\\n'
+          needle = "define Host/Compile" + chr(10)
+          addition = needle + '	PATH="$(TOOLCHAIN_DIR)/bin:$(PATH)" ' + chr(92) + chr(10)
           if addition not in data:
               if needle not in data:
                   raise SystemExit("Rust Host/Compile block not found")
